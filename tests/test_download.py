@@ -22,13 +22,13 @@ class DownloadTests(unittest.TestCase):
         core.save_config({**core.DEFAULT_CONFIG, "min_free_gb": 0, "extra_args": ["--ipv4"]})
         core.store_index("test", [{"id": self.vid, "title": "test", "position": 1}])
 
-    def run_download(self, *lines, rc=1, retry=False):
+    def run_download(self, *lines, rc=1, retry=False, status=None):
         with patch("core.subprocess.Popen") as popen:
             proc = popen.return_value
             proc.stdout = iter(lines)
             proc.returncode = rc
-            result = (core.retry_lost(self.pl, [self.vid]) if retry
-                      else core.download_playlist(self.pl))
+            result = (core.retry_lost(self.pl, [self.vid], status) if retry
+                      else core.download_playlist(self.pl, status))
             args = popen.call_args.args[0]
             self.assertIn("--ipv4", args)
             self.assertIn("--no-abort-on-error", args)
@@ -50,11 +50,22 @@ class DownloadTests(unittest.TestCase):
         self.assertNotIn("sensitive data", str(logs))
 
     def test_unavailable_only(self):
-        for reason in ("Private video", "Video unavailable", "Join this channel"):
+        for reason in ("Private video", "Video unavailable", "This video is unavailable",
+                       "Join this channel"):
             with self.subTest(reason=reason):
                 result = self.run_download(f"ERROR: [youtube] {self.vid}: {reason}")
                 self.assertEqual(result, (True, 0, ""))
                 self.assertEqual(core.playlist_stats(self.pl)["lost_ids"], [self.vid])
+
+    def test_progress_counts_videos_instead_of_tracks(self):
+        events = []
+        self.run_download(
+            "[info] abcdefghijk: Downloading 1 format(s): 399+251",
+            "[download] Destination: clip.f399.mp4",
+            "[download] Destination: clip.f251.webm",
+            "[info] 01234567890: Downloading 1 format(s): 18",
+            "[download] Destination: next.mp4", rc=0, status=events.append)
+        self.assertEqual([e["done"] for e in events], [1, 1, 2])
 
     def test_processing_error_alongside_private_video(self):
         result = self.run_download("ERROR: [youtube] abcdefghijk: Private video",

@@ -31,6 +31,7 @@ VIDEO_EXT = {".mkv", ".mp4", ".webm", ".m4v", ".mov", ".avi", ".flv", ".ts"}
 
 # "ERROR: [youtube] abcdefghijk: Video unavailable"
 ERR_LINE = re.compile(r"ERROR:\s*\[[^\]]+\]\s*([A-Za-z0-9_-]{11}):\s*(.+)")
+FORMAT_LINE = re.compile(r"^\[info\] ([A-Za-z0-9_-]{11}): Downloading \d+ format")
 DEST_LINE = re.compile(r"\[download\]\s+Destination:\s+(.+)")
 PCT_LINE = re.compile(r"\[download\]\s+([\d.]+)%")
 # Заголовки, которыми YouTube помечает мёртвые записи в плейлисте
@@ -431,8 +432,9 @@ def _ytdlp_json(args: list[str], folder: str, timeout: int = 600) -> tuple[int, 
 def _problem_kind(message: str) -> str:
     # Ошибка формата или сети не говорит о доступности самого ролика.
     low = message.lower()
-    if any(s in low for s in ("video unavailable", "private video", "has been removed",
-                              "has been terminated", "members-only", "join this channel")):
+    if any(s in low for s in ("video unavailable", "video is unavailable", "private video",
+                              "video is private", "has been removed", "has been terminated",
+                              "members-only", "join this channel")):
         return "dead"
     return "error"
 
@@ -458,6 +460,7 @@ def _ytdlp_stream(args: list[str], folder: str, on_status=None,
     deadline = datetime.now(timezone.utc).timestamp() + timeout
     done, reason = 0, ""
     failed = unavailable = False
+    selected_id = current_id = None
     try:
         for raw in p.stdout:                                  # type: ignore[union-attr]
             line = raw.rstrip()
@@ -479,18 +482,24 @@ def _ytdlp_stream(args: list[str], folder: str, on_status=None,
                     on_status({"percent": float(m.group(1))})
                 continue
 
+            selection = FORMAT_LINE.match(line)
+            if selection:
+                selected_id = selection.group(1)
+
             m = DEST_LINE.search(line)
             if m:
-                # Начался следующий файл. Если просили паузу — предыдущий уже
-                # дописан, самое время остановиться.
-                with _proc_lock:
-                    paused = _ctl["pause"] and done > 0
-                if paused:
-                    reason = "pause"
-                    _kill_group(p, signal.SIGTERM)
-                    break
+                # У видео и звука разные Destination. Считаем один ролик
+                # и не прерываем его перед загрузкой звуковой дорожки.
+                if not selected_id or selected_id != current_id:
+                    with _proc_lock:
+                        paused = _ctl["pause"] and done > 0
+                    if paused:
+                        reason = "pause"
+                        _kill_group(p, signal.SIGTERM)
+                        break
+                    current_id = selected_id
+                    done += 1
                 name = Path(m.group(1)).name
-                done += 1
                 if on_status:
                     on_status({"item": name, "done": done, "percent": 0.0})
                 logk(folder, "log_downloading", name=name)
