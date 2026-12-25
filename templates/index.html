@@ -142,6 +142,7 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
 .empty{color:var(--mut);font-size:14px;padding:14px 0}
 </style>
 <link rel="stylesheet" href="/static/dashboard.css">
+<link rel="stylesheet" href="/static/library.css">
 </head>
 <body>
 <div class="wrap">
@@ -160,6 +161,8 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
 
   <div class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-t="pl" data-i18n="tab_playlists"></button>
+    <button role="tab" aria-selected="false" data-t="library" data-i18n="tab_library"></button>
+    <button role="tab" aria-selected="false" data-t="health" data-i18n="tab_health"></button>
     <button role="tab" aria-selected="false" data-t="set" data-i18n="tab_settings"></button>
     <button role="tab" aria-selected="false" data-t="ck" data-i18n="tab_cookies"></button>
     <button role="tab" aria-selected="false" data-t="rec" data-i18n="tab_reconcile"></button>
@@ -203,6 +206,7 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
     </div>
   </section>
 
+  {% include "library.html" %}
   <section data-p="set" hidden>
     <div class="card">
       <h3 data-i18n="dl_title"></h3>
@@ -333,11 +337,13 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
 </div>
 
 <script src="/static/dashboard.js"></script>
+<script src="/static/library.js"></script>
 <script>
 /* =================== локализация =================== */
 const I18N = {
 ru: {
   ...dashboardText.ru,
+  ...libraryText.ru,
   reindex_all:"Переиндексировать всё", sync_all:"Синхронизировать всё",
   logout:"Выход", logout_title:"Выйти из ytsync в этом браузере",
   tab_playlists:"Плейлисты", tab_settings:"Настройки", tab_cookies:"Куки",
@@ -436,6 +442,7 @@ ru: {
 },
 en: {
   ...dashboardText.en,
+  ...libraryText.en,
   reindex_all:"Reindex all", sync_all:"Sync all",
   logout:"Log out", logout_title:"Log out of ytsync in this browser",
   tab_playlists:"Playlists", tab_settings:"Settings", tab_cookies:"Cookies",
@@ -607,6 +614,7 @@ $("#cLang").onchange = e => {
   lang = e.target.value;
   try { localStorage.setItem("ytsync-lang", lang); } catch(err) {}
   applyStatic();
+  libraryLanguage();
   cardsSig = "";                       // подписи в карточках тоже переводятся
   refresh().catch(() => {});
   loadLog();
@@ -618,6 +626,7 @@ tabs.forEach(tb => tb.onclick = () => {
   tabs.forEach(x => x.setAttribute("aria-selected", String(x === tb)));
   document.querySelectorAll("[data-p]").forEach(p => p.hidden = p.dataset.p !== tb.dataset.t);
   if (tb.dataset.t === "log") loadLog();
+  openLibraryTab(tb.dataset.t);
   try { localStorage.setItem("ytsync-tab", tb.dataset.t); } catch(e) {}
 });
 try {
@@ -731,6 +740,7 @@ async function refresh() {
   $("#warn").innerHTML = (!s.space_ok && w)
     ? `<div class="banner">${esc(typeof w === "string" ? w : t(w.key, w))}</div>` : "";
   if (u?.failed) $("#warn").innerHTML += `<div class="banner">${t("st_update_failed")}</div>`;
+  showAlerts(s);
 
   renderDashboard(s);
   const qchips = r.queue.map(j => `<span class="chip">${esc(j.folder)} · ${esc(j.video_id || tkey(j.kind,"stage_"))}
@@ -974,7 +984,7 @@ $("#recLoad").onclick = async () => {
       $("#recBody").innerHTML = `<div class="empty">${t("rec_none")}</div>`;
       $("#recApply").disabled = true; return;
     }
-    $("#recBody").innerHTML = d.items.map((it, i) => `<div class="rec-item">
+    $("#recBody").innerHTML = d.items.map((it, i) => `<div class="rec-item" data-file="${esc(it.file)}">
       <div class="rec-file mono">${esc(it.file)}</div>
       ${it.suggestions.length ? it.suggestions.map(s => `<label class="rec-opt">
           <input type="radio" name="rec${i}" value="${esc(s.video_id)}">
@@ -989,7 +999,7 @@ $("#recLoad").onclick = async () => {
 };
 $("#recApply").onclick = async () => {
   const pairs = [...document.querySelectorAll("#recBody input[type=radio]:checked")]
-    .filter(r => r.value).map(r => ({video_id: r.value}));
+    .filter(r => r.value).map(r => ({video_id: r.value, file:r.closest(".rec-item").dataset.file}));
   if (!pairs.length) { alert(t("rec_nothing")); return; }
   if (!confirm(t("rec_confirm", {n:pairs.length}))) return;
   try {
@@ -1001,6 +1011,7 @@ $("#recApply").onclick = async () => {
 };
 
 bindDashboard();
+bindLibrary();
 refresh().catch(console.error);
 loadLog();
 setInterval(() => refresh().catch(() => {}), 2000);

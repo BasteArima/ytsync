@@ -14,8 +14,12 @@ from flask import (Flask, jsonify, make_response, redirect, render_template,
 import core
 import extras
 import overview
+import library
+import maintenance
 
 app = Flask(__name__)
+app.register_blueprint(library.bp)
+app.register_blueprint(maintenance.bp)
 
 # Очередь — список под Condition, а не queue.Queue: её надо показывать,
 # чистить и защищать от повторного добавления того же плейлиста.
@@ -233,6 +237,15 @@ def _run_job(job: dict, pl: dict) -> None:
                     status({"stage": "download", "expected": expected})
                     core.logk(folder, "log_pending", n=expected)
                     ok, added, reason = core.download_playlist(pl, on_status=status)
+                    if reason == "download_failed":
+                        retried = maintenance.recover(pl, started, status)
+                        if retried:
+                            retry_ok, count, retry_reason = retried
+                            added += count
+                            if retry_reason in ("stop", "pause", "nospace"):
+                                ok, reason = retry_ok, retry_reason
+                            elif retry_ok and not core.pending_count(pl):
+                                ok, reason = True, ""
                     core.logk(folder, "log_downloaded", n=added)
 
         if reason:
@@ -277,13 +290,15 @@ def _worker() -> None:
         # Обновляем только между заданиями, без блокировки API и планировщика.
         try:
             core.downloader.check(core.log)
+            if not _snapshot()["queue"]:
+                library.work()
         except Exception:
             # Даже сбой записи в журнал не должен остановить очередь.
-            app.logger.exception("yt-dlp update check failed")
+            app.logger.exception("Background maintenance failed")
         job = None
         with _qlock:
             if not _q:
-                _qlock.wait(timeout=60)
+                _qlock.wait(timeout=10)
                 continue
             if core.in_quiet_hours():
                 # В тихие часы качать нельзя, но индексировать можно
@@ -359,6 +374,7 @@ def api_state():
     return jsonify({
         "playlists": out,
         "direct": core.direct_list(),
+        "alerts": maintenance.diagnostics(),
         "config": {k: cfg[k] for k in
                    ("schedule_hours", "check_interval", "output_template", "write_thumbnail", "format",
                     "cookies_file", "min_free_gb", "limit_rate", "quiet_hours")},
@@ -587,6 +603,7 @@ def healthz():
 
 
 core.init_db()
+threading.Thread(target=maintenance.worker, daemon=True).start()
 threading.Thread(target=overview.worker, daemon=True).start()
 threading.Thread(target=_worker, daemon=True).start()
 threading.Thread(target=_scheduler, daemon=True).start()

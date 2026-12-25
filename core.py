@@ -14,6 +14,7 @@ import sqlite3
 import stat as stat_module
 import subprocess
 import threading
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -238,6 +239,23 @@ def init_db() -> None:
             );
             CREATE TABLE IF NOT EXISTS disk_history (
                 day TEXT PRIMARY KEY, free_gb REAL, total_gb REAL
+            );
+            CREATE TABLE IF NOT EXISTS video_info (
+                vid TEXT PRIMARY KEY, title TEXT, author TEXT, channel TEXT,
+                published TEXT, description TEXT
+            );
+            CREATE TABLE IF NOT EXISTS media_jobs (
+                path TEXT PRIMARY KEY, vid TEXT, state TEXT, updated TEXT, added TEXT
+            );
+            CREATE TABLE IF NOT EXISTS media_probe (
+                path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, checked INTEGER,
+                width INTEGER, height INTEGER, video TEXT, audio TEXT, duration REAL, issue TEXT
+            );
+            CREATE TABLE IF NOT EXISTS file_links (
+                path TEXT PRIMARY KEY, vid TEXT
+            );
+            CREATE TABLE IF NOT EXISTS maintenance (
+                name TEXT PRIMARY KEY, value TEXT
             );
             """
         )
@@ -552,6 +570,11 @@ def _ytdlp_stream(args: list[str], folder: str, on_status=None,
             selection = FORMAT_LINE.match(line)
             if selection:
                 selected_id = selection.group(1)
+                if not space_ok()[0]:
+                    reason = "nospace"
+                    _kill_group(p, signal.SIGTERM)
+                    log(folder, "Disk reserve reached, download stopped", "error")
+                    break
 
             m = DEST_LINE.search(line)
             if m:
@@ -660,7 +683,9 @@ def index_playlist(pl: dict) -> tuple[bool, list[dict]]:
         if not vid:
             continue
         title = e.get("title") or ""
-        entries.append({"id": vid, "title": title, "position": i})
+        entries.append({"id": vid, "title": title, "position": i,
+                        "author": e.get("channel") or e.get("uploader"),
+                        "channel": e.get("channel_id")})
         avail = (e.get("availability") or "").lower()
         if title.strip().lower() in DEAD_TITLES or avail in ("private", "unavailable"):
             # YouTube оставляет удалённые видео в плейлисте как записи-призраки
@@ -675,12 +700,58 @@ def store_index(folder: str, entries: list[dict]) -> None:
     ts = now()
     with _db_lock, db() as c:
         for e in entries:
+            if e.get("author") and e["title"].lower() not in DEAD_TITLES:
+                c.execute("""INSERT INTO video_info(vid,title,author,channel) VALUES(?,?,?,?)
+                             ON CONFLICT(vid) DO UPDATE SET
+                             author=coalesce(video_info.author,excluded.author),
+                             channel=coalesce(video_info.channel,excluded.channel)""",
+                          (e["id"], e["title"], e["author"], e.get("channel")))
             c.execute(
                 """INSERT INTO items (folder, video_id, title, position, first_seen, last_seen)
                    VALUES (?,?,?,?,?,?)
                    ON CONFLICT(folder, video_id) DO UPDATE SET
                      title=excluded.title, position=excluded.position, last_seen=excluded.last_seen""",
                 (folder, e["id"], e["title"], e["position"], ts, ts))
+
+
+def store_details(data: dict) -> dict:
+    """Keep only archive fields, never cookies, signed stream URLs or request headers."""
+    date = data.get("upload_date")
+    meta = dict(vid=data["id"], title=data["title"], author=data.get("channel") or data.get("uploader"),
+                channel=data.get("channel_id"), description=data.get("description"),
+                published=datetime.strptime(date, "%Y%m%d").date().isoformat() if date else None)
+    with _db_lock, db() as c:
+        c.execute("""INSERT INTO video_info VALUES (:vid,:title,:author,:channel,:published,:description)
+                     ON CONFLICT(vid) DO UPDATE SET title=excluded.title,
+                     author=coalesce(excluded.author,author), channel=coalesce(excluded.channel,channel),
+                     published=coalesce(excluded.published,published),
+                     description=coalesce(excluded.description,description)""", meta)
+    return meta
+
+
+DETAIL_FIELDS = "id,title,channel,channel_id,uploader,upload_date,description"
+
+
+def _record_completed(folder, output):
+    """Map filenames even when a custom template omits the YouTube ID."""
+    if not output.exists():
+        return
+    with output.open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            try:
+                data = json.loads(line)
+                path = Path(data["filepath"])
+                if (not re.fullmatch(r"[a-zA-Z0-9_-]{11}", data["id"]) or not path.is_file()
+                        or not path.resolve().is_relative_to(folder_path(folder).resolve())
+                        or not path.resolve().is_relative_to(DOWNLOAD_ROOT.resolve())):
+                    continue
+                store_details(data)
+                if not ID_IN_NAME.search(path.name):
+                    rel = str(path.relative_to(DOWNLOAD_ROOT))
+                    with _db_lock, db() as c:
+                        c.execute("INSERT OR REPLACE INTO file_links VALUES (?,?)", (rel, data["id"]))
+            except (ValueError, KeyError, TypeError, OSError):
+                log(folder, "Incomplete download metadata", "warn")
 
 
 def _download(pl: dict, on_status, video_ids: list[str] | None = None) -> tuple[bool, int, str]:
@@ -712,6 +783,7 @@ def _download(pl: dict, on_status, video_ids: list[str] | None = None) -> tuple[
         "--paths", str(dest),
         "-o", template,
         "--no-overwrites", "--continue", "--newline",
+        "--retry-sleep", "http:exp=1:60", "--retry-sleep", "extractor:exp=2:60",
         # Продолжаем плейлист, но не архивируем неудачную склейку.
         "--no-abort-on-error",
         # mkv принимает практически любые кодеки, поэтому ffmpeg просто
@@ -731,12 +803,26 @@ def _download(pl: dict, on_status, video_ids: list[str] | None = None) -> tuple[
     args += list(cfg.get("extra_args") or [])
     if video_ids is not None:
         args += ["--no-playlist"]
-    args += urls
-
-    _, reason = _ytdlp_stream(args, folder, on_status)
+    with tempfile.TemporaryDirectory() as temp:
+        output = Path(temp) / "finished.jsonl"
+        args += ["--print-to-file", "after_move:%(.{" + DETAIL_FIELDS + ",filepath})j", str(output)]
+        args += urls
+        _, reason = _ytdlp_stream(args, folder, on_status)
+        _record_completed(folder, output)
     # Файлы только что появились — считать разницу по кэшу нельзя
     invalidate_scan(folder)
-    added = len(downloaded_ids(folder) - before)
+    new = downloaded_ids(folder) - before
+    added = len(new)
+    if new:
+        ts = now()
+        with _db_lock, db() as c:
+            links = dict(c.execute("SELECT path,vid FROM file_links"))
+            for path, _, _ in scan_folder(folder)["media"]:
+                match = ID_IN_NAME.search(path)
+                vid = match[1] if match else links.get(path)
+                if vid in new:
+                    c.execute("INSERT OR REPLACE INTO media_jobs VALUES(?,?,?,?,?)",
+                              (path, vid, "new", ts, ts))
     ok = reason in ("", "stop", "pause")
     return ok, added, reason
 

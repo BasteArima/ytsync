@@ -153,9 +153,13 @@ def reconcile_apply(folder: str, pairs: list[dict]) -> int:
     """Дописывает подтверждённые ID в archive.txt, чтобы они больше не качались."""
     known = core.archive_ids(folder)
     ids = []
+    links = []
+    files = set(core.files_without_id(folder))
     for p in pairs:
         vid = (p.get("video_id") or "").strip()
         if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) and vid not in known:
+            if p.get("file") in files:
+                links.append((str(Path(folder) / p["file"]), vid))
             ids.append(vid)
             known.add(vid)
     if not ids:
@@ -166,5 +170,7 @@ def reconcile_apply(folder: str, pairs: list[dict]) -> int:
     if body and not body.endswith("\n"):
         body += "\n"
     ap.write_text(body + "".join(f"youtube {v}\n" for v in ids))
+    with core._db_lock, core.db() as c:
+        c.executemany("INSERT OR REPLACE INTO file_links VALUES (?,?)", links)
     core.logk(folder, "log_reconciled", n=len(ids))
     return len(ids)

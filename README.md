@@ -106,6 +106,14 @@ In Settings, check for new videos every 2, 3, 6 or 12 hours from local midnight.
 
 [Project roadmap in Russian](docs/roadmap.md)
 
+## Library and health
+
+Search the local library by title, channel or ID, filter the results and play a video. Dates added are approximate for older files. The authenticated player supports byte ranges and serves the original streams. For unsupported codecs use Jellyfin or download the file.
+
+New downloads automatically collect metadata. For older files, select a folder and choose **Enrich folder** or use **Fetch metadata** in the player. These jobs skip the video download and add missing Jellyfin NFO files, posters and available English and Russian publisher subtitles. They require write access and preserve existing files.
+
+**Health** shows enrichment progress, successful runs and stream checks. **Compare files** reads files of equal size and compares their SHA-256 hashes. This read-only audit can take several minutes.
+
 ## Configuration
 
 ### Weekly yt-dlp updates
