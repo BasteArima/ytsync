@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from updater import Updater
 
@@ -46,6 +47,7 @@ COOKIE_DOMAINS = ("youtube.com", "youtu.be", "google.com", "googlevideo.com",
 
 DEFAULT_CONFIG = {
     "schedule_hours": [4],
+    "check_interval": 0,
     "output_template": "%(playlist_index)s - %(title)s [%(id)s].%(ext)s",
     "write_thumbnail": True,
     "format": "",
@@ -83,6 +85,7 @@ _RU_LOG = {
     "log_unqueued": "снято из очереди: {n}",
     "log_queue_cleared": "очередь очищена после остановки: снято {n}",
     "log_schedule": "расписание {h}:00 — поставлено в очередь: {n}",
+    "log_check": "проверка новых видео в {h}:00, плейлистов в очереди — {n}",
     "log_quiet": "тихие часы ({h}:00) — встаю после текущего файла",
     "log_reconciled": "сверка: в archive.txt добавлено записей — {n}",
     "log_cookies_saved": "куки сохранены: оставлено {kept} из {total}, "
@@ -226,6 +229,16 @@ def init_db() -> None:
                 line   TEXT
             );
             CREATE INDEX IF NOT EXISTS log_ts ON log(id DESC);
+            CREATE TABLE IF NOT EXISTS direct (
+                folder TEXT, video_id TEXT, status TEXT, updated TEXT,
+                PRIMARY KEY (folder, video_id)
+            );
+            CREATE TABLE IF NOT EXISTS durations (
+                path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, seconds REAL
+            );
+            CREATE TABLE IF NOT EXISTS disk_history (
+                day TEXT PRIMARY KEY, free_gb REAL, total_gb REAL
+            );
             """
         )
         # Миграция: раньше в журнал писался готовый текст, из-за чего он
@@ -346,16 +359,20 @@ def scan_folder(folder: str, fresh: bool = False) -> dict:
 
     d = folder_path(folder)
     ids, total, without, size_sum = set(), 0, 0, 0
+    media = []
     if d.is_dir():
         for f in d.rglob("*"):
             if f.suffix.lower() not in VIDEO_EXT:
                 continue
             try:
-                st = f.stat()
+                st = f.lstat()
             except OSError:
                 continue
             if not stat_module.S_ISREG(st.st_mode):
                 continue
+            if re.search(r"\.f\d+(?:-\d+)?$", f.stem) or f.stem.endswith(".temp"):
+                continue
+            media.append((str(f.relative_to(DOWNLOAD_ROOT)), st.st_size, st.st_mtime_ns))
             total += 1
             size_sum += st.st_size
             m = ID_IN_NAME.search(f.name)
@@ -363,7 +380,7 @@ def scan_folder(folder: str, fresh: bool = False) -> dict:
                 ids.add(m.group(1))
             else:
                 without += 1
-    res = {"ids": ids, "total": total, "without": without,
+    res = {"ids": ids, "total": total, "without": without, "media": media, "bytes": size_sum,
            "avg": (size_sum / total) if total else 0.0}
     with _scan_lock:
         _scan_cache[folder] = (time.monotonic(), res)
@@ -394,6 +411,53 @@ def files_without_id(folder: str) -> list[str]:
 
 def downloaded_ids(folder: str) -> set[str]:
     return archive_ids(folder) | file_ids(folder)[0]
+
+
+def youtube_id(url: str) -> str | None:
+    """Only queue the ID. Never pass a pasted URL or playlist to the downloader."""
+    if not isinstance(url, str) or len(url) > 4096:
+        return None
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return None
+    if parsed.scheme not in ("https", "http"):
+        return None
+    host = parsed.netloc.lower()
+    parts = parsed.path.strip("/").split("/")
+    if host in ("youtu.be", "www.youtu.be") and len(parts) == 1:
+        vid = parts[0]
+    elif host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"):
+        if parts == ["watch"]:
+            vid = parse_qs(parsed.query).get("v", [""])[0]
+        elif len(parts) == 2 and parts[0] in ("shorts", "live", "embed"):
+            vid = parts[1]
+        else:
+            return None
+    else:
+        return None
+    return vid if re.fullmatch(r"[a-zA-Z0-9_-]{11}", vid) else None
+
+
+def direct_status(folder: str, vid: str, status: str):
+    with _db_lock, db() as c:
+        c.execute("INSERT OR REPLACE INTO direct VALUES (?,?,?,?)", (folder, vid, status, now()))
+
+
+def direct_list(waiting=False):
+    with _db_lock, db() as c:
+        order = ("WHERE status='queued' ORDER BY rowid" if waiting else
+                 "ORDER BY rowid DESC LIMIT 10")
+        return [dict(r) for r in c.execute("SELECT * FROM direct " + order)]
+
+
+def schedule_kind(cfg: dict, hour: int) -> str | None:
+    if hour in cfg["schedule_hours"]:
+        return "sync"
+    interval = cfg["check_interval"]
+    if interval and hour % interval == 0:
+        return "check"
+    return None
 
 
 def ensure_folder(folder: str) -> dict:
@@ -665,6 +729,8 @@ def _download(pl: dict, on_status, video_ids: list[str] | None = None) -> tuple[
     if cfg.get("cookies_file"):
         args += ["--cookies", cfg["cookies_file"]]
     args += list(cfg.get("extra_args") or [])
+    if video_ids is not None:
+        args += ["--no-playlist"]
     args += urls
 
     _, reason = _ytdlp_stream(args, folder, on_status)
@@ -745,6 +811,7 @@ def playlist_stats(pl: dict) -> dict:
         "lost_items": lost[:300],
         "archive_entries": len(arch),
         "files_total": total_files,
+        "bytes": scan_folder(folder)["bytes"],
         "files_without_id": without,
         "last_run": dict(last_run) if last_run else None,
     }
@@ -752,11 +819,15 @@ def playlist_stats(pl: dict) -> dict:
 
 def disk_usage() -> dict:
     try:
-        st = os.statvfs(DOWNLOAD_ROOT)
+        if hasattr(os, "statvfs"):
+            st = os.statvfs(DOWNLOAD_ROOT)
+            total = st.f_blocks * st.f_frsize
+            free = st.f_bavail * st.f_frsize
+        else:
+            import shutil
+            total, _, free = shutil.disk_usage(DOWNLOAD_ROOT)
     except OSError:
         return {}
-    total = st.f_blocks * st.f_frsize
-    free = st.f_bavail * st.f_frsize
     return {"total_gb": round(total / 1e9, 1), "free_gb": round(free / 1e9, 1),
             "used_pct": round((total - free) / total * 100, 1) if total else 0}
 

@@ -10,7 +10,7 @@
 
 [English](README.md) · [Русский](README.ru.md)
 
-<img src="docs/screenshot-en.png" alt="ytsync dashboard: a playlist syncing with live progress, a queue, and per-playlist counters" width="900">
+<img src="docs/screenshot-en.png" alt="Example ytsync dashboard with archive statistics and a quick download form" width="900">
 
 </div>
 
@@ -86,8 +86,7 @@ docker compose up -d
 
 Open `http://<host>:8099`, set a password, add a playlist.
 
-> Adding a playlist only **indexes** it. Nothing is downloaded until you press
-> **Sync**, so the first run is always safe to try.
+> Adding a playlist indexes it immediately. Downloads start on manual sync or the next scheduled check.
 
 Sub-folders of `/media` are playlists. Point a new playlist at an existing folder
 and its `archive.txt` is reused as-is.
@@ -96,6 +95,16 @@ and its `archive.txt` is reused as-is.
 
 The container writes as the `user:` you give it. Use the same UID:GID your media
 server already uses, otherwise it will not be able to read what ytsync downloads.
+
+## Dashboard
+
+Paste a YouTube or Shorts link and choose a playlist folder or the standalone `Inbox`. Only the linked video is queued, even for links containing a playlist. These jobs survive restarts. Retry failed downloads from the recent list.
+
+The overview counts video files in configured playlist folders and `Inbox`. Durations are measured in the background. The chart uses 30 days of download history. The disk forecast needs at least seven days of observations and increasing disk usage.
+
+In Settings, check for new videos every 2, 3, 6 or 12 hours from local midnight. Checks stop after indexing when nothing is pending. Full sync hours are independent and take precedence. By default only the 04:00 full sync is enabled.
+
+[Project roadmap in Russian](docs/roadmap.md)
 
 ## Configuration
 

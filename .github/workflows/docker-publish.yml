@@ -16,7 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - run: python3 -m unittest discover -s tests
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/ytsync-tests"
+          "$RUNNER_TEMP/ytsync-tests/bin/pip" install 'flask>=3,<4'
+          "$RUNNER_TEMP/ytsync-tests/bin/python" -m unittest discover -s tests
 
       - uses: docker/setup-buildx-action@v3
 

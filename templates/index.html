@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ytsync</title>
+<link rel="icon" href="/static/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/fonts.css">
 <style>
 :root{
@@ -140,12 +141,13 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
 [hidden]{display:none!important}
 .empty{color:var(--mut);font-size:14px;padding:14px 0}
 </style>
+<link rel="stylesheet" href="/static/dashboard.css">
 </head>
 <body>
 <div class="wrap">
 
   <div class="appbar">
-    <span class="brand">ytsync</span>
+    <span class="brand"><img src="/static/mark.svg" width="32" height="32" alt="">ytsync</span>
     <div class="statusline mono" id="status"></div>
     <span class="grow"></span>
     <button id="bIndex" data-i18n="reindex_all"></button>
@@ -165,8 +167,29 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
   </div>
 
   <section data-p="pl">
+    <div id="metrics"></div>
+    <details class="insights">
+      <summary data-i18n="show_stats"></summary>
+      <div id="rankings"></div>
+    </details>
+    <div class="quick">
+      <form id="quickForm">
+        <label class="linkbox">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l2-2"/>
+          </svg>
+          <input type="url" required id="quickUrl" data-i18n-ph="link_hint" data-i18n-title="link_hint" maxlength="4096" autocomplete="off">
+        </label>
+        <select id="quickFolder" data-i18n-title="destination" required></select>
+        <button type="submit" class="primary" data-i18n="get_video"></button>
+      </form>
+      <div id="quickMessage" role="status"></div>
+      <details id="recent" hidden><summary data-i18n="recent"></summary><div id="recentItems"></div></details>
+    </div>
+    <div class="listTitle"><h2 data-i18n="tab_playlists"></h2><span id="listCount"></span>
+      <span class="grow"></span><button id="newPlaylist" data-i18n="add_title"></button></div>
     <div id="cards"></div>
-    <div class="card">
+    <div class="card" id="addCard">
       <h3 data-i18n="add_title"></h3>
       <p class="hint" data-i18n="add_hint"></p>
       <form class="field" id="fAdd">
@@ -186,12 +209,25 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
       <p class="hint" data-i18n="dl_hint"></p>
       <form id="fCfg">
         <div class="field">
+          <label class="inl"><span data-i18n="cfg_interval"></span>
+            <select id="cInterval">
+              <option value="0" data-i18n="st_off"></option>
+              <option value="2">2 h</option><option value="3">3 h</option>
+              <option value="6">6 h</option><option value="12">12 h</option>
+            </select>
+          </label>
+          <span class="hint" data-i18n="interval_hint"></span>
+        </div>
+        <div class="field">
           <label class="inl"><span data-i18n="cfg_hours"></span>
             <input type="text" id="cHours" style="width:80px"></label>
           <label class="inl"><span data-i18n="cfg_quiet"></span>
             <input type="text" id="cQuiet" style="width:110px" data-i18n-ph="cfg_quiet_ph"></label>
           <label class="inl"><span data-i18n="cfg_free"></span>
             <input type="number" id="cFree" min="0" step="1" style="width:74px"> GB</label>
+        </div>
+        <div class="field">
+          <p class="hint" data-i18n="schedule_hint"></p>
         </div>
         <div class="field">
           <label class="inl"><span data-i18n="cfg_rate"></span>
@@ -205,6 +241,7 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
           <label class="inl"><input type="checkbox" id="cThumb">
             <span data-i18n="cfg_thumbs"></span></label>
           <button class="primary" type="submit" data-i18n="save"></button>
+          <span id="savedCfg" role="status"></span>
         </div>
       </form>
     </div>
@@ -295,10 +332,12 @@ pre.log{background:var(--sunk);border:1px solid var(--line);border-radius:9px;pa
   </section>
 </div>
 
+<script src="/static/dashboard.js"></script>
 <script>
 /* =================== локализация =================== */
 const I18N = {
 ru: {
+  ...dashboardText.ru,
   reindex_all:"Переиндексировать всё", sync_all:"Синхронизировать всё",
   logout:"Выход", logout_title:"Выйти из ytsync в этом браузере",
   tab_playlists:"Плейлисты", tab_settings:"Настройки", tab_cookies:"Куки",
@@ -308,7 +347,7 @@ ru: {
   add_url:"ссылка на плейлист", add_folder:"папка", add_name:"название", add_btn:"Добавить",
   dl_title:"Загрузка",
   dl_hint:"Качество максимальное: пустое поле формата означает лучшее видео плюс лучший звук. Склейка идёт в mkv без перекодирования, процессор не нагружается.",
-  cfg_hours:"Часы запуска", cfg_quiet:"Тихие часы", cfg_quiet_ph:"напр. 9,10,11",
+  cfg_hours:"Полный синк", cfg_quiet:"Тихие часы", cfg_quiet_ph:"напр. 9,10,11",
   cfg_free:"Не качать, если свободно меньше", cfg_rate:"Ограничение скорости",
   cfg_rate_ph:"напр. 5M", cfg_format:"Формат", cfg_format_ph:"пусто = лучшее",
   cfg_tpl:"Шаблон имени", cfg_thumbs:"сохранять обложки", save:"Сохранить",
@@ -396,6 +435,7 @@ ru: {
   log_badlogin:"неудачная попытка входа", log_sched_err:"планировщик: {err}",
 },
 en: {
+  ...dashboardText.en,
   reindex_all:"Reindex all", sync_all:"Sync all",
   logout:"Log out", logout_title:"Log out of ytsync in this browser",
   tab_playlists:"Playlists", tab_settings:"Settings", tab_cookies:"Cookies",
@@ -405,7 +445,7 @@ en: {
   add_url:"playlist URL", add_folder:"folder", add_name:"name", add_btn:"Add",
   dl_title:"Downloading",
   dl_hint:"Quality is the best available: an empty format field means best video plus best audio. Files are merged into mkv without re-encoding, so the CPU stays idle.",
-  cfg_hours:"Run at hours", cfg_quiet:"Quiet hours", cfg_quiet_ph:"e.g. 9,10,11",
+  cfg_hours:"Full sync hours", cfg_quiet:"Quiet hours", cfg_quiet_ph:"e.g. 9,10,11",
   cfg_free:"Skip if free space below", cfg_rate:"Rate limit",
   cfg_rate_ph:"e.g. 5M", cfg_format:"Format", cfg_format_ph:"empty = best",
   cfg_tpl:"Filename template", cfg_thumbs:"save thumbnails", save:"Save",
@@ -620,12 +660,9 @@ function row(p) {
     : p.queued ? `<span class="chip warn">${t("badge_queued")}</span>` : "";
   // Нулевые счётчики не показываем: они только шумят. Всего и скачано — всегда.
   const nums = [
-    `${t("n_total")} <b>${p.in_playlist}</b>`,
-    `${t("n_done")} <b class="g">${p.downloaded}</b>`,
+    `<span>${t("n_done")} <b>${p.downloaded}</b> / ${p.in_playlist}</span>`,
+    `<b>${volume(p.bytes)}</b>`,
     p.pending ? `${t("n_pending")} <b class="y">${p.pending}</b>` : "",
-    p.rescued ? `${t("n_rescued")} <b class="g">${p.rescued}</b>` : "",
-    p.lost ? `${t("n_lost")} <b class="r">${p.lost}</b>` : "",
-    p.files_without_id ? `${t("n_noid")} <b class="y">${p.files_without_id}</b>` : "",
   ].filter(Boolean).map(x => `<span>${x}</span>`).join("");
 
   // Ключ нужен, чтобы раскрытый список пережил перерисовку по опросу состояния
@@ -658,7 +695,7 @@ function row(p) {
       <div class="rid"><b>${esc(p.name)}</b><span class="rpath mono">/${esc(p.folder)}</span>
         ${badge}${sizeChip(p)}
         ${p.indexed ? "" : `<span class="chip">${t("badge_noindex")}</span>`}</div>
-      <div class="rnums mono">${nums}</div>
+      <div class="rnums">${nums}</div>
       <div class="racts">${acts}
         <button class="danger" data-act="del" data-f="${esc(p.folder)}">${t("run_del")}</button></div>
       <div class="rmeta">${t("meta_checked", {t: ago(p.indexed_at)})}${
@@ -674,7 +711,7 @@ function row(p) {
 async function refresh() {
   const s = await api("/api/state");
   STATE = s;
-  const d = s.disk, r = s.runner, cur = r.current;
+  const r = s.runner, cur = r.current;
   const u = s.downloader;
   const nextCheck = u?.next_check > Date.now() / 1000
     ? t("st_check") + " " + new Date(u.next_check * 1000).toLocaleString(loc(), {
@@ -683,11 +720,9 @@ async function refresh() {
   busy = !!cur;
 
   $("#status").innerHTML =
-    `<span>${t("st_schedule")} <b>${(s.config.schedule_hours||[]).map(h=>h+":00").join(", ")
+    `<span>${t("cfg_hours")} <b>${(s.config.schedule_hours||[]).map(h=>h+":00").join(", ")
       || t("st_off")}</b></span>
-     <span class="sep">·</span>
-     <span>${t("st_disk")} <b>${d.free_gb ?? "?"} GB</b> ${t("st_of")} ${d.total_gb ?? "?"}</span>
-     <span class="sep">·</span><span><b>${d.used_pct ?? "?"}%</b> ${t("st_used")}</span>
+     ${s.config.check_interval ? `<span>· ${t("every_h",{n:s.config.check_interval})}</span>` : ""}
      ${u?.enabled ? `<span class="sep">·</span><span>yt-dlp <b>${esc(u.version)}</b> · ${esc(nextCheck)}</span>` : ""}
      ${s.quiet_now ? `<span class="sep">·</span><span class="chip warn">${t("st_quiet")}</span>` : ""}`;
 
@@ -697,8 +732,10 @@ async function refresh() {
     ? `<div class="banner">${esc(typeof w === "string" ? w : t(w.key, w))}</div>` : "";
   if (u?.failed) $("#warn").innerHTML += `<div class="banner">${t("st_update_failed")}</div>`;
 
-  const qchips = r.queue.map(j => `<span class="chip">${esc(j.folder)} · ${esc(j.kind)}
+  renderDashboard(s);
+  const qchips = r.queue.map(j => `<span class="chip">${esc(j.folder)} · ${esc(j.video_id || tkey(j.kind,"stage_"))}
       <button class="sm" data-act="unqueue" data-f="${esc(j.folder)}"
+      data-vid="${esc(j.video_id)}"
       style="padding:0 4px;border:0;background:none">✕</button></span>`).join("");
   $("#runbar").innerHTML = cur ? `<div class="runbar">
       <div class="runtop">
@@ -727,7 +764,7 @@ async function refresh() {
   // сбрасывалась бы прокрутка и мерцал текст. Подпись компактная — по числам,
   // а не по всем спискам, чтобы не гонять сотни килобайт на каждом опросе.
   const sig = JSON.stringify([
-    s.playlists.map(p => [p.folder, p.name, p.in_playlist, p.downloaded, p.pending,
+    s.playlists.map(p => [p.folder, p.name, p.in_playlist, p.downloaded, p.pending, p.bytes,
                           p.rescued, p.lost, p.files_without_id, p.pending_gb,
                           p.queued, p.running, p.indexed_at,
                           p.last_run && p.last_run.finished]),
@@ -745,13 +782,16 @@ async function refresh() {
   if (keep) sel.value = keep;
 
   const c = s.config;
-  if (document.activeElement !== $("#cHours")) $("#cHours").value = (c.schedule_hours||[]).join(",");
-  if (document.activeElement !== $("#cQuiet")) $("#cQuiet").value = (c.quiet_hours||[]).join(",");
-  if (document.activeElement !== $("#cFree")) $("#cFree").value = c.min_free_gb ?? 0;
-  if (document.activeElement !== $("#cRate")) $("#cRate").value = c.limit_rate || "";
-  if (document.activeElement !== $("#cFmt")) $("#cFmt").value = c.format || "";
-  if (document.activeElement !== $("#cTpl")) $("#cTpl").value = c.output_template || "";
-  $("#cThumb").checked = !!c.write_thumbnail;
+  if (!cfgDirty) {
+    $("#cInterval").value = c.check_interval;
+    $("#cHours").value = (c.schedule_hours||[]).join(",");
+    $("#cQuiet").value = (c.quiet_hours||[]).join(",");
+    $("#cFree").value = c.min_free_gb ?? 0;
+    $("#cRate").value = c.limit_rate || "";
+    $("#cFmt").value = c.format || "";
+    $("#cTpl").value = c.output_template || "";
+    $("#cThumb").checked = !!c.write_thumbnail;
+  }
 
   const k = s.cookies || {};
   $("#cookState").className = "chip " + (k.present ? "ok" : "");
@@ -786,7 +826,8 @@ document.addEventListener("click", async e => {
       if (!confirm(t("c_del", {f}))) return;
       await api("/api/playlists/" + encodeURIComponent(f), {method:"DELETE"});
     } else if (act === "unqueue") {
-      await api("/api/queue?folder=" + encodeURIComponent(f), {method:"DELETE"});
+      await api("/api/queue?folder=" + encodeURIComponent(f) +
+        (b.dataset.vid ? "&video_id=" + encodeURIComponent(b.dataset.vid) : "&playlist=1"), {method:"DELETE"});
     } else if (act === "retry") {
       const r = await api("/api/retry/" + encodeURIComponent(f), {method:"POST"});
       alert(r.message + (r.count ? ` (${r.count})` : ""));
@@ -862,16 +903,21 @@ $("#fAdd").onsubmit = async e => {
   } catch (err) { alert(err.message); }
 };
 
+let cfgDirty = false;
+$("#fCfg").oninput = () => {cfgDirty=true; $("#savedCfg").textContent="";};
 $("#fCfg").onsubmit = async e => {
   e.preventDefault();
   const hrs = s => s.split(",").map(x => x.trim()).filter(Boolean);
   try {
     await api("/api/config", {method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({
+        check_interval: Number($("#cInterval").value),
         schedule_hours: hrs($("#cHours").value), quiet_hours: hrs($("#cQuiet").value),
         min_free_gb: $("#cFree").value, limit_rate: $("#cRate").value,
         format: $("#cFmt").value, output_template: $("#cTpl").value,
         write_thumbnail: $("#cThumb").checked})});
+    cfgDirty = false;
+    $("#savedCfg").textContent = t("saved_cfg");
     refresh();
   } catch (err) { alert(err.message); }
 };
@@ -954,7 +1000,8 @@ $("#recApply").onclick = async () => {
   } catch (err) { alert(err.message); }
 };
 
-refresh().catch(() => {});
+bindDashboard();
+refresh().catch(console.error);
 loadLog();
 setInterval(() => refresh().catch(() => {}), 2000);
 setInterval(() => { if (busy && $("#lAuto").checked) loadLog(); }, 3000);

@@ -13,6 +13,7 @@ from flask import (Flask, jsonify, make_response, redirect, render_template,
 
 import core
 import extras
+import overview
 
 app = Flask(__name__)
 
@@ -140,12 +141,23 @@ def _find(folder: str) -> dict | None:
 
 def _enqueue(kind: str, folder: str, ids: list | None = None) -> tuple[bool, str]:
     with _qlock:
-        if _current and _current["folder"] == folder:
+        if kind == "direct":
+            vid = ids[0]
+            if any(j and j.get("folder") == folder and j.get("video_id") == vid
+                   for j in [*_q, _current]):
+                return False, "duplicate"
+            core.direct_status(folder, vid, "queued")
+            _q.append({"kind": kind, "folder": folder, "video_id": vid, "added": core.now()})
+            _qlock.notify()
+            return True, "queued"
+        if (_current and _current["folder"] == folder and _current["kind"] != "direct"
+                and not (kind == "sync" and _current["kind"] in ("check", "index"))):
             return False, "уже выполняется"
         for j in _q:
-            if j["folder"] == folder:
-                if kind == "sync" and j["kind"] == "index":
-                    j["kind"] = "sync"
+            if j["folder"] == folder and j["kind"] != "direct":
+                if ((kind == "sync" and j["kind"] in ("index", "check")) or
+                        (kind == "check" and j["kind"] == "index")):
+                    j["kind"] = kind
                     return True, "уже в очереди, повышено до синка"
                 return False, "уже в очереди"
         _q.append({"kind": kind, "folder": folder, "added": core.now(), "ids": ids})
@@ -156,6 +168,27 @@ def _enqueue(kind: str, folder: str, ids: list | None = None) -> tuple[bool, str
 def _enqueue_all(kind: str) -> int:
     return sum(int(_enqueue(kind, pl["folder"])[0])
                for pl in core.load_config()["playlists"] if pl.get("enabled", True))
+
+
+def _discard(folder="", vid="", playlist_only=False):
+    with _qlock:
+        drop = [j for j in _q if (not folder or j["folder"] == folder)
+                and (not vid or j.get("video_id") == vid)
+                and (not playlist_only or j["kind"] != "direct")]
+        for j in drop:
+            if j["kind"] == "direct":
+                core.direct_status(j["folder"], j["video_id"], "cancelled")
+            _q.remove(j)
+        return len(drop)
+
+
+def _destination(folder):
+    pl = _find(folder)
+    if not pl and folder == "Inbox":
+        pl = {"folder": folder}
+    if pl and core.folder_path(folder).resolve().is_relative_to(core.DOWNLOAD_ROOT.resolve()):
+        return pl
+    return None
 
 
 def _run_job(job: dict, pl: dict) -> None:
@@ -170,7 +203,16 @@ def _run_job(job: dict, pl: dict) -> None:
         _set_current(dict(cur))
 
     try:
-        if kind == "retry":
+        if kind == "direct":
+            vid = job["video_id"]
+            status({"stage": "download", "video_id": vid, "expected": 1})
+            if vid in core.downloaded_ids(folder):
+                ok = True
+            else:
+                ok, added, reason = core.retry_lost(pl, [vid], on_status=status)
+                if not reason and vid not in core.downloaded_ids(folder):
+                    ok, reason = False, "download_failed"
+        elif kind == "retry":
             ids = job.get("ids") or core.playlist_stats(pl)["lost_ids"]
             status({"stage": "retry", "expected": len(ids)})
             core.logk(folder, "log_retry", n=len(ids))
@@ -185,12 +227,13 @@ def _run_job(job: dict, pl: dict) -> None:
                 msg = "msg_index_failed"
                 core.logk(folder, "log_index_failed", "error")
 
-            if ok and kind == "sync":
+            if ok and kind in ("sync", "check"):
                 expected = core.pending_count(pl)
-                status({"stage": "download", "expected": expected})
-                core.logk(folder, "log_pending", n=expected)
-                ok, added, reason = core.download_playlist(pl, on_status=status)
-                core.logk(folder, "log_downloaded", n=added)
+                if expected or kind == "sync":
+                    status({"stage": "download", "expected": expected})
+                    core.logk(folder, "log_pending", n=expected)
+                    ok, added, reason = core.download_playlist(pl, on_status=status)
+                    core.logk(folder, "log_downloaded", n=added)
 
         if reason:
             # Отдаём ключ, а не готовый текст: перевод делает интерфейс
@@ -199,7 +242,8 @@ def _run_job(job: dict, pl: dict) -> None:
                    "timeout": "msg_timeout",
                    "download_failed": "msg_download_failed"}.get(reason, reason)
         # После явной остановки не пересчитываем: «стоп» должен останавливать.
-        if kind in ("sync", "retry") and reason != "stop" and (ok or reason == "download_failed"):
+        recount = kind in ("sync", "retry") or (kind == "check" and cur["stage"] == "download")
+        if recount and reason != "stop" and (ok or reason == "download_failed"):
             status({"stage": "recount", "item": None, "percent": 0.0})
             ok2, entries = core.index_playlist(pl)
             if ok2:
@@ -209,6 +253,9 @@ def _run_job(job: dict, pl: dict) -> None:
         core.log(folder, msg, "error")
         ok = False
     finally:
+        if kind == "direct":
+            result = "cancelled" if reason == "stop" else ("done" if ok else "failed")
+            core.direct_status(folder, job["video_id"], result)
         with core._db_lock, core.db() as c:
             c.execute("INSERT INTO runs (folder, kind, started, finished, ok, added, message)"
                       " VALUES (?,?,?,?,?,?,?)",
@@ -217,13 +264,15 @@ def _run_job(job: dict, pl: dict) -> None:
         _set_current(None)
 
     if reason == "stop":
-        with _qlock:
-            dropped, _q[:] = len(_q), []
+        dropped = _discard()
         if dropped:
             core.logk("", "log_queue_cleared", "warn", n=dropped)
 
 
 def _worker() -> None:
+    global _current
+    for row in core.direct_list(waiting=True):
+        _enqueue("direct", row["folder"], [row["video_id"]])
     while True:
         # Обновляем только между заданиями, без блокировки API и планировщика.
         try:
@@ -247,9 +296,14 @@ def _worker() -> None:
                     continue
             else:
                 job = _q.pop(0)
-        pl = _find(job["folder"])
+            _current = {**job, "stage": "index"}
+        pl = _destination(job["folder"]) if job["kind"] == "direct" else _find(job["folder"])
         if pl:
             _run_job(job, pl)
+        else:
+            if job["kind"] == "direct":
+                core.direct_status(job["folder"], job["video_id"], "failed")
+            _set_current(None)
 
 
 def _scheduler() -> None:
@@ -260,11 +314,13 @@ def _scheduler() -> None:
             n = datetime.now()
             cfg = core.load_config()
             key = f"{n:%Y-%m-%d}-{n.hour}"
-            if n.hour in (cfg.get("schedule_hours") or []) and key not in fired:
-                fired.add(key)
+            kind = core.schedule_kind(cfg, n.hour)
+            if kind and key not in fired:
                 if len(fired) > 48:
                     fired.clear()
-                core.logk("", "log_schedule", h=n.hour, n=_enqueue_all("sync"))
+                fired.add(key)
+                core.logk("", "log_schedule" if kind == "sync" else "log_check",
+                          h=n.hour, n=_enqueue_all(kind))
 
             # Наступили тихие часы во время скачивания — доработать файл и встать
             if core.in_quiet_hours():
@@ -292,7 +348,7 @@ def index():
 def api_state():
     cfg = core.load_config()
     snap = _snapshot()
-    qf = {j["folder"] for j in snap["queue"]}
+    qf = {j["folder"] for j in snap["queue"] if j["kind"] != "direct"}
     out = []
     for pl in cfg["playlists"]:
         st = core.playlist_stats(pl)
@@ -302,8 +358,9 @@ def api_state():
     free_ok, free_why = core.space_ok()
     return jsonify({
         "playlists": out,
+        "direct": core.direct_list(),
         "config": {k: cfg[k] for k in
-                   ("schedule_hours", "output_template", "write_thumbnail", "format",
+                   ("schedule_hours", "check_interval", "output_template", "write_thumbnail", "format",
                     "cookies_file", "min_free_gb", "limit_rate", "quiet_hours")},
         "cookies": core.cookies_status(),
         "downloader": core.downloader.status(),
@@ -313,6 +370,32 @@ def api_state():
         "runner": snap,
         "known_folders": core.existing_folders(),
     })
+
+
+@app.get("/api/overview")
+def api_overview():
+    return jsonify(overview.summary())
+
+
+@app.post("/api/direct")
+def api_direct():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify(error="bad_link"), 400
+    vid = core.youtube_id(data.get("url"))
+    folder = data.get("folder", "Inbox")
+    if not vid:
+        return jsonify(error="bad_link"), 400
+    if not isinstance(folder, str) or not _destination(folder):
+        return jsonify(error="bad_folder"), 400
+    if vid in core.downloaded_ids(folder):
+        return jsonify(error="already_saved"), 409
+    if not core.space_ok()[0]:
+        return jsonify(error="msg_nospace"), 409
+    ok, message = _enqueue("direct", folder, [vid])
+    if not ok:
+        return jsonify(error=message), 409
+    return jsonify(ok=True, video_id=vid), 202
 
 
 @app.post("/api/run/<kind>")
@@ -357,10 +440,8 @@ def api_control(action):
 @app.delete("/api/queue")
 def api_queue_clear():
     folder = request.args.get("folder", "")
-    with _qlock:
-        before = len(_q)
-        _q[:] = [j for j in _q if j["folder"] != folder] if folder else []
-        removed = before - len(_q)
+    removed = _discard(folder, request.args.get("video_id", ""),
+                       playlist_only=request.args.get("playlist") == "1")
     if removed:
         core.logk(folder, "log_unqueued", n=removed)
     return jsonify({"ok": True, "removed": removed, **_snapshot()})
@@ -430,8 +511,7 @@ def api_delete(folder):
     cfg = core.load_config()
     cfg["playlists"] = [p for p in cfg["playlists"] if p["folder"] != folder]
     core.save_config(cfg)
-    with _qlock:
-        _q[:] = [j for j in _q if j["folder"] != folder]
+    _discard(folder)
     core.logk(folder, "log_removed")
     return jsonify({"ok": True})
 
@@ -440,10 +520,17 @@ def api_delete(folder):
 def api_config():
     d = request.get_json(force=True)
     cfg = core.load_config()
+    if "check_interval" in d:
+        if type(d["check_interval"]) is not int or d["check_interval"] not in (0, 2, 3, 6, 12):
+            return jsonify(error="bad_interval"), 400
+        cfg["check_interval"] = d["check_interval"]
     for key in ("schedule_hours", "quiet_hours"):
         if key in d:
             try:
-                cfg[key] = sorted({int(h) for h in d[key] if 0 <= int(h) <= 23})
+                if not isinstance(d[key], list) or not all(
+                        str(h).isdigit() and 0 <= int(h) <= 23 for h in d[key]):
+                    raise ValueError
+                cfg[key] = sorted({int(h) for h in d[key]})
             except (TypeError, ValueError):
                 return jsonify({"error": f"{key}: часы — числа от 0 до 23"}), 400
     if "min_free_gb" in d:
@@ -500,6 +587,7 @@ def healthz():
 
 
 core.init_db()
+threading.Thread(target=overview.worker, daemon=True).start()
 threading.Thread(target=_worker, daemon=True).start()
 threading.Thread(target=_scheduler, daemon=True).start()
 
