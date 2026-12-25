@@ -15,6 +15,8 @@ import stat as stat_module
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -173,11 +175,12 @@ def save_config(cfg: dict) -> None:
 
 # -------------------------------------------------------------------- БД
 
-def db() -> sqlite3.Connection:
+@contextmanager
+def db() -> Iterator[sqlite3.Connection]:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    return conn
+    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        yield conn
 
 
 def init_db() -> None:
@@ -425,12 +428,21 @@ def _ytdlp_json(args: list[str], folder: str, timeout: int = 600) -> tuple[int, 
     return p.returncode, p.stdout or ""
 
 
+def _problem_kind(message: str) -> str:
+    # Ошибка формата или сети не говорит о доступности самого ролика.
+    low = message.lower()
+    if any(s in low for s in ("video unavailable", "private video", "has been removed",
+                              "has been terminated", "members-only", "join this channel")):
+        return "dead"
+    return "error"
+
+
 def _ytdlp_stream(args: list[str], folder: str, on_status=None,
                   timeout: int = 6 * 3600) -> tuple[int, str]:
     """Запуск с живым выводом: строки уходят в журнал по мере появления,
     прогресс отдаётся наверх через on_status, а не засоряет журнал.
 
-    Возвращает (код возврата, причина остановки): "" | "stop" | "pause" | "timeout".
+    Возвращает код и причину остановки или технической ошибки.
     """
     global _proc
     cmd = ["yt-dlp", *args]
@@ -445,6 +457,7 @@ def _ytdlp_stream(args: list[str], folder: str, on_status=None,
 
     deadline = datetime.now(timezone.utc).timestamp() + timeout
     done, reason = 0, ""
+    failed = unavailable = False
     try:
         for raw in p.stdout:                                  # type: ignore[union-attr]
             line = raw.rstrip()
@@ -483,15 +496,25 @@ def _ytdlp_stream(args: list[str], folder: str, on_status=None,
                 logk(folder, "log_downloading", name=name)
                 continue
 
+            if line.startswith("WARNING:"):
+                log(folder, line, "warn")
+                continue
+            # Многострочная диагностика JS может содержать параметры запросов.
+            if line.lstrip().startswith("requests = "):
+                continue
             m = ERR_LINE.search(line)
             if m:
                 vid, msg = m.group(1), m.group(2).strip()
-                low = msg.lower()
-                kind = "dead" if ("unavailable" in low or "private" in low
-                                  or "removed" in low or "terminated" in low) else "error"
+                kind = _problem_kind(msg)
+                if kind == "dead":
+                    unavailable = True
+                else:
+                    failed = True
                 set_problem(folder, vid, kind, msg)
                 log(folder, f"{vid}: {msg}", "error")
                 continue
+            if line.startswith("ERROR:"):
+                failed = True
 
             if "has already been recorded in the archive" in line:
                 continue                                      # шум, и так знаем
@@ -527,6 +550,9 @@ def _ytdlp_stream(args: list[str], folder: str, on_status=None,
         logk(folder, "log_stopped", "warn")
     elif reason == "pause":
         logk(folder, "log_paused", "warn")
+    elif not reason and (failed or (p.returncode and not (p.returncode == 1 and unavailable))):
+        # yt-dlp может вернуть 1 и при недоступном видео, и при сбое загрузки.
+        reason = "download_failed"
     return (p.returncode or 0), reason
 
 
@@ -581,11 +607,8 @@ def store_index(folder: str, entries: list[dict]) -> None:
                 (folder, e["id"], e["title"], e["position"], ts, ts))
 
 
-def download_playlist(pl: dict, on_status=None) -> tuple[bool, int, str]:
-    """Скачивание. archive.txt делает дедупликацию — уже скачанное пропускается.
-
-    Возвращает (успех, сколько скачано, причина остановки).
-    """
+def _download(pl: dict, on_status, video_ids: list[str] | None = None) -> tuple[bool, int, str]:
+    """Общие параметры и учёт результата для плейлиста и повтора по ID."""
     cfg = load_config()
     folder = pl["folder"]
     dest = folder_path(folder)
@@ -597,17 +620,24 @@ def download_playlist(pl: dict, on_status=None) -> tuple[bool, int, str]:
         return False, 0, "nospace"
 
     before = downloaded_ids(folder)
-    # Скачивание заново пробует всё нескачанное, поэтому сбрасываем обе свои
-    # метки: и отказы формата, и недоступность. Метки индексации ("ghost")
-    # остаются — их обновляет сама индексация.
-    clear_problems(folder, "error")
-    clear_problems(folder, "dead")
+    if video_ids is None:
+        clear_problems(folder, "error")
+        clear_problems(folder, "dead")
+        template = pl.get("output_template") or cfg["output_template"]
+        urls = [pl["url"]]
+    else:
+        for vid in video_ids:
+            clear_problem(folder, vid)
+        # У одиночного видео нет playlist_index.
+        template = "%(title)s [%(id)s].%(ext)s"
+        urls = [f"https://www.youtube.com/watch?v={v}" for v in video_ids]
     args = [
         "--download-archive", str(archive_path(folder)),
         "--paths", str(dest),
-        "-o", pl.get("output_template") or cfg["output_template"],
+        "-o", template,
         "--no-overwrites", "--continue", "--newline",
-        "--ignore-errors", "--no-warnings",
+        # Продолжаем плейлист, но не архивируем неудачную склейку.
+        "--no-abort-on-error",
         # mkv принимает практически любые кодеки, поэтому ffmpeg просто
         # перекладывает потоки. Другой контейнер может заставить его
         # перекодировать — а это процессор, которого на сервере мало.
@@ -623,16 +653,18 @@ def download_playlist(pl: dict, on_status=None) -> tuple[bool, int, str]:
     if cfg.get("cookies_file"):
         args += ["--cookies", cfg["cookies_file"]]
     args += list(cfg.get("extra_args") or [])
-    args.append(pl["url"])
+    args += urls
 
-    rc, reason = _ytdlp_stream(args, folder, on_status)
+    _, reason = _ytdlp_stream(args, folder, on_status)
     # Файлы только что появились — считать разницу по кэшу нельзя
     invalidate_scan(folder)
     added = len(downloaded_ids(folder) - before)
-    # rc != 0 при --ignore-errors значит "часть видео не удалась", а не полный провал.
-    # Ручная остановка провалом тоже не считается.
-    ok = reason in ("stop", "pause") or rc in (0, 1)
+    ok = reason in ("", "stop", "pause")
     return ok, added, reason
+
+
+def download_playlist(pl: dict, on_status=None) -> tuple[bool, int, str]:
+    return _download(pl, on_status)
 
 
 def pending_count(pl: dict) -> int:
@@ -666,9 +698,10 @@ def playlist_stats(pl: dict) -> dict:
         p = probs.get(r["video_id"])
         return {**r, "problem": p["message"] if p else None}
 
-    # Недоступно = либо помечено как мёртвое/ошибочное, либо вовсе выпало из плейлиста
-    broken = [r for r in current if r["video_id"] in probs]
-    ok_now = [r for r in current if r["video_id"] not in probs]
+    # Технические ошибки повторяются при очередной синхронизации.
+    unavailable = {vid for vid, p in probs.items() if p["kind"] in ("dead", "ghost")}
+    broken = [r for r in current if r["video_id"] in unavailable]
+    ok_now = [r for r in current if r["video_id"] not in unavailable]
 
     pending = [annotate(r) for r in ok_now if r["video_id"] not in have]
     downloaded = [r for r in current if r["video_id"] in have]
@@ -839,40 +872,4 @@ def retry_lost(pl: dict, video_ids: list[str], on_status=None) -> tuple[bool, in
     """
     if not video_ids:
         return True, 0, ""
-    ok, why = space_ok()
-    if not ok:
-        logk(pl["folder"], "log_nospace", "error", free=why["free"], need=why["need"])
-        return False, 0, "nospace"
-
-    cfg = load_config()
-    folder = pl["folder"]
-    dest = folder_path(folder)
-    dest.mkdir(parents=True, exist_ok=True)
-    before = downloaded_ids(folder)
-    for vid in video_ids:
-        clear_problem(folder, vid)
-
-    args = [
-        "--download-archive", str(archive_path(folder)),
-        "--paths", str(dest),
-        # playlist_index у одиночного видео не существует — нужен свой шаблон
-        "-o", "%(title)s [%(id)s].%(ext)s",
-        "--no-overwrites", "--continue", "--newline",
-        "--ignore-errors", "--no-warnings",
-        "--merge-output-format", "mkv",
-    ]
-    if pl.get("write_thumbnail", cfg["write_thumbnail"]):
-        args.append("--write-thumbnail")
-    fmt = pl.get("format") or cfg.get("format")
-    if fmt:
-        args += ["-f", fmt]
-    if cfg.get("limit_rate"):
-        args += ["--limit-rate", str(cfg["limit_rate"])]
-    if cfg.get("cookies_file"):
-        args += ["--cookies", cfg["cookies_file"]]
-    args += [f"https://www.youtube.com/watch?v={v}" for v in video_ids]
-
-    rc, reason = _ytdlp_stream(args, folder, on_status)
-    invalidate_scan(folder)
-    added = len(downloaded_ids(folder) - before)
-    return (reason in ("stop", "pause") or rc in (0, 1)), added, reason
+    return _download(pl, on_status, video_ids)

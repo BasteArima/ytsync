@@ -1,4 +1,4 @@
-FROM python:3.12-alpine
+FROM python:3.12-alpine AS base
 
 # ffmpeg — склейка видео+аудио.
 # deno — JS-движок: YouTube требует решать "n challenge", иначе yt-dlp видит
@@ -6,9 +6,11 @@ FROM python:3.12-alpine
 #        У yt-dlp Deno включён по умолчанию, дополнительных флагов не нужно.
 RUN apk add --no-cache ffmpeg tzdata deno
 
+FROM base AS app
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && yt-dlp --version && deno --version && python -c "import yt_dlp_ejs"
 COPY app.py core.py extras.py ./
 COPY templates ./templates
 # Шрифты лежат внутри образа: домашнему сервису незачем ходить за ними

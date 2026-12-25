@@ -196,9 +196,10 @@ def _run_job(job: dict, pl: dict) -> None:
             # Отдаём ключ, а не готовый текст: перевод делает интерфейс
             msg = {"stop": "msg_stopped", "pause": "msg_paused",
                    "nospace": "msg_nospace",
-                   "timeout": "msg_timeout"}.get(reason, reason)
+                   "timeout": "msg_timeout",
+                   "download_failed": "msg_download_failed"}.get(reason, reason)
         # После явной остановки не пересчитываем: «стоп» должен останавливать.
-        if kind in ("sync", "retry") and reason != "stop" and ok:
+        if kind in ("sync", "retry") and reason != "stop" and (ok or reason == "download_failed"):
             status({"stage": "recount", "item": None, "percent": 0.0})
             ok2, entries = core.index_playlist(pl)
             if ok2:

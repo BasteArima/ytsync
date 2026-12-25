@@ -342,9 +342,10 @@ ru: {
   size_unknown:"объём неизвестен",
   n_total:"всего", n_done:"скачано", n_pending:"в очереди", n_rescued:"спасено",
   n_lost:"упущено", n_noid:"без ID",
-  d_pending:"В очереди на скачивание — {n}", d_pending_hint:"Числятся в плейлисте, но локально их нет. Часть может оказаться недоступной — это выясняется только при попытке скачать.",
+  d_pending:"В очереди на скачивание — {n}", d_pending_hint:"Следующая синхронизация повторит неудачные загрузки. Если для многих видео недоступен формат, проверь предупреждения в журнале и обнови yt-dlp.",
+  msg_download_failed:"ошибка загрузки, см. журнал",
   d_rescued:"Спасено — {n}", d_rescued_hint:"На YouTube уже не посмотреть, а у тебя лежит.",
-  d_lost:"Упущено — {n}", d_lost_hint:"Недоступно на YouTube и не скачано. Часть бывает чинибельной — попробуй «Повторить упущенные».",
+  d_lost:"Упущено — {n}", d_lost_hint:"Видео недоступны на YouTube или исчезли из плейлиста. Если доступ вернулся, попробуй «Повторить упущенные».",
   d_retry:"Повторить упущенные ({n})",
   d_orph:"Файлы без ID в имени — {n}", d_orph_hint:"Сопоставить автоматически нельзя — вкладка «Сверка».",
   loading:"загружаю…", empty:"пусто",
@@ -436,9 +437,10 @@ en: {
   size_unknown:"size unknown",
   n_total:"total", n_done:"downloaded", n_pending:"queued", n_rescued:"rescued",
   n_lost:"missed", n_noid:"no ID",
-  d_pending:"Queued for download — {n}", d_pending_hint:"Listed in the playlist but not on your disk. Some may turn out to be unavailable — that only shows up when a download is attempted.",
+  d_pending:"Queued for download — {n}", d_pending_hint:"The next sync retries failed downloads. If many videos report missing formats, check the log for warnings and update yt-dlp.",
+  msg_download_failed:"download failed, see log",
   d_rescued:"Rescued — {n}", d_rescued_hint:"No longer watchable on YouTube, but you have it.",
-  d_lost:"Missed — {n}", d_lost_hint:"Unavailable on YouTube and not downloaded. Some of these are recoverable — try “Retry missed”.",
+  d_lost:"Missed — {n}", d_lost_hint:"Unavailable on YouTube or no longer in the playlist. If access returns, try “Retry missed”.",
   d_retry:"Retry missed ({n})",
   d_orph:"Files without an ID — {n}", d_orph_hint:"Cannot be matched automatically — see the Reconcile tab.",
   loading:"loading…", empty:"empty",
@@ -592,14 +594,14 @@ function sizeChip(p) {
     ? `<span class="chip">≈ ${p.pending_gb} GB</span>`
     : `<span class="chip">${t("size_unknown")}</span>`;
 }
-function tbl(items, withReason) {
+function tbl(items, withReason, fallback = t("reason_gone")) {
   if (!items || !items.length) return `<div class="hint">${t("empty")}</div>`;
   return `<div class="scroll"><table><tr><th>${t("th_id")}</th><th>${t("th_title")}</th>${
     withReason ? `<th>${t("th_reason")}</th>` : ""}</tr>` + items.map(i => `<tr>
       <td class="mono"><a href="https://youtu.be/${esc(i.video_id)}" target="_blank"
         rel="noopener">${esc(i.video_id)}</a></td>
       <td>${esc(i.title)}</td>
-      ${withReason ? `<td>${esc(i.problem || t("reason_gone"))}</td>` : ""}</tr>`).join("")
+      ${withReason ? `<td>${esc(i.problem || fallback)}</td>` : ""}</tr>`).join("")
     + "</table></div>";
 }
 function row(p) {
@@ -630,7 +632,7 @@ function row(p) {
   };
   const det = [
     p.pending ? dd("pending", t("d_pending", {n:p.pending}),
-      `<div class="hint">${t("d_pending_hint")}</div>${tbl(p.pending_items, false)}`) : "",
+      `<div class="hint">${t("d_pending_hint")}</div>${tbl(p.pending_items, p.pending_items.some(i => i.problem), "—")}`) : "",
     p.rescued ? dd("rescued", t("d_rescued", {n:p.rescued}),
       `<div class="hint">${t("d_rescued_hint")}</div>${tbl(p.rescued_items, true)}`) : "",
     p.lost ? dd("lost", t("d_lost", {n:p.lost}),

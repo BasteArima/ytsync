@@ -129,6 +129,11 @@ that terminates TLS.
   `yt-dlp` sees only storyboards and reports `Requested format is not available`,
   which looks exactly like a deleted video but is not one. The `yt-dlp[default]`
   extra pulls the companion `yt-dlp-ejs` scripts.
+  If many videos fail at once, look for `Signature solving failed` or
+  `n challenge solving failed` in the log. Pull an updated image (or rebuild
+  locally with `docker build --pull --no-cache`), recreate the container with
+  the same volumes and sync again. Failed downloads stay queued until they
+  succeed or the video becomes unavailable.
 - **Deleted videos cannot be matched by content.** There is no hash registry for
   YouTube as there is for anime; the 11-character video ID is the only reliable
   identifier. That is why the reconciliation wizard asks you to confirm rather
