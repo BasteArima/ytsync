@@ -20,10 +20,13 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from updater import Updater
+
 CONFIG_PATH = Path(os.environ.get("YTSYNC_CONFIG", "/config/config.json"))
 DB_PATH = Path(os.environ.get("YTSYNC_DB", "/config/ytsync.db"))
 DOWNLOAD_ROOT = Path(os.environ.get("YTSYNC_DOWNLOAD_ROOT", "/media"))
 COOKIES_PATH = Path(os.environ.get("YTSYNC_COOKIES", "/config/cookies.txt"))
+downloader = Updater(CONFIG_PATH.parent / "yt-dlp", os.getenv("YTSYNC_AUTO_UPDATE") == "1")
 
 # ID видео в конце имени: "... [dQw4w9WgXcQ].mkv"
 ID_IN_NAME = re.compile(r"\[([A-Za-z0-9_-]{11})\]\.[A-Za-z0-9]+$")
@@ -416,7 +419,7 @@ def _pretty(cmd: list[str]) -> str:
 
 
 def _ytdlp_json(args: list[str], folder: str, timeout: int = 600) -> tuple[int, str]:
-    cmd = ["yt-dlp", *args]
+    cmd = [*downloader.command(), *args]
     log(folder, "$ " + _pretty(cmd), "cmd")
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -447,7 +450,7 @@ def _ytdlp_stream(args: list[str], folder: str, on_status=None,
     Возвращает код и причину остановки или технической ошибки.
     """
     global _proc
-    cmd = ["yt-dlp", *args]
+    cmd = [*downloader.command(), *args]
     log(folder, "$ " + _pretty(cmd), "cmd")
     # Своя группа процессов, чтобы гасить yt-dlp вместе с ffmpeg и deno
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

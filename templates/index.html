@@ -334,6 +334,8 @@ ru: {
   rec_added:"Добавлено записей: {n}", rec_folder_opt:"{name} (без ID: {n})",
   log_title:"Журнал", log_auto:"автообновление", refresh:"Обновить", log_empty:"пусто",
   st_schedule:"расписание", st_off:"выкл", st_disk:"диск", st_of:"из", st_used:"занято",
+  st_check:"проверка", st_checking:"проверяю обновления",
+  st_update_failed:"Не удалось обновить yt-dlp. Продолжаем с текущей версией. Подробности в журнале.",
   st_quiet:"тихие часы",
   run_sync:"Синк", run_index:"Индекс", run_unqueue:"Убрать из очереди", run_del:"Убрать",
   b_pause:"Пауза", b_stop:"Остановить", b_stop_title:"Недокачанный файл сохранится и продолжится позже",
@@ -429,6 +431,8 @@ en: {
   rec_added:"Entries added: {n}", rec_folder_opt:"{name} (no ID: {n})",
   log_title:"Log", log_auto:"auto-refresh", refresh:"Refresh", log_empty:"empty",
   st_schedule:"schedule", st_off:"off", st_disk:"disk", st_of:"of", st_used:"used",
+  st_check:"next check", st_checking:"checking for updates",
+  st_update_failed:"Could not update yt-dlp. Using the current version. See the log for details.",
   st_quiet:"quiet hours",
   run_sync:"Sync", run_index:"Index", run_unqueue:"Remove from queue", run_del:"Remove",
   b_pause:"Pause", b_stop:"Stop", b_stop_title:"The partial file is kept and resumes later",
@@ -671,6 +675,11 @@ async function refresh() {
   const s = await api("/api/state");
   STATE = s;
   const d = s.disk, r = s.runner, cur = r.current;
+  const u = s.downloader;
+  const nextCheck = u?.next_check > Date.now() / 1000
+    ? t("st_check") + " " + new Date(u.next_check * 1000).toLocaleString(loc(), {
+        day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"})
+    : t("st_checking");
   busy = !!cur;
 
   $("#status").innerHTML =
@@ -679,12 +688,14 @@ async function refresh() {
      <span class="sep">·</span>
      <span>${t("st_disk")} <b>${d.free_gb ?? "?"} GB</b> ${t("st_of")} ${d.total_gb ?? "?"}</span>
      <span class="sep">·</span><span><b>${d.used_pct ?? "?"}%</b> ${t("st_used")}</span>
+     ${u?.enabled ? `<span class="sep">·</span><span>yt-dlp <b>${esc(u.version)}</b> · ${esc(nextCheck)}</span>` : ""}
      ${s.quiet_now ? `<span class="sep">·</span><span class="chip warn">${t("st_quiet")}</span>` : ""}`;
 
   // Предупреждение о месте тоже приходит ключом, а не готовым текстом
   const w = s.space_warning;
   $("#warn").innerHTML = (!s.space_ok && w)
     ? `<div class="banner">${esc(typeof w === "string" ? w : t(w.key, w))}</div>` : "";
+  if (u?.failed) $("#warn").innerHTML += `<div class="banner">${t("st_update_failed")}</div>`;
 
   const qchips = r.queue.map(j => `<span class="chip">${esc(j.folder)} · ${esc(j.kind)}
       <button class="sm" data-act="unqueue" data-f="${esc(j.folder)}"

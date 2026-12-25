@@ -225,10 +225,17 @@ def _run_job(job: dict, pl: dict) -> None:
 
 def _worker() -> None:
     while True:
+        # Обновляем только между заданиями, без блокировки API и планировщика.
+        try:
+            core.downloader.check(core.log)
+        except Exception:
+            # Даже сбой записи в журнал не должен остановить очередь.
+            app.logger.exception("yt-dlp update check failed")
         job = None
         with _qlock:
-            while not _q:
-                _qlock.wait()
+            if not _q:
+                _qlock.wait(timeout=60)
+                continue
             if core.in_quiet_hours():
                 # В тихие часы качать нельзя, но индексировать можно
                 for i, j in enumerate(_q):
@@ -299,6 +306,7 @@ def api_state():
                    ("schedule_hours", "output_template", "write_thumbnail", "format",
                     "cookies_file", "min_free_gb", "limit_rate", "quiet_hours")},
         "cookies": core.cookies_status(),
+        "downloader": core.downloader.status(),
         "disk": core.disk_usage(),
         "space_ok": free_ok, "space_warning": free_why,
         "quiet_now": core.in_quiet_hours(),

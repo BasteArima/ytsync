@@ -99,7 +99,21 @@ server already uses, otherwise it will not be able to read what ytsync downloads
 
 ## Configuration
 
-Everything lives in the web UI and is stored in `/config/config.json`.
+### Weekly yt-dlp updates
+
+Set `YTSYNC_AUTO_UPDATE: "1"` in the Docker service environment to enable updates
+(enabled in the supplied Compose file). The worker checks stable PyPI releases
+at first startup and every seven days between jobs. It installs `yt-dlp[default]`
+including the compatible EJS package in a separate environment under
+`/config/yt-dlp`, then tests imports and the CLI before switching. The dashboard
+shows the active version and next check. Failures keep the current version and
+trigger a retry after 24 hours. The schedule survives container restarts.
+Set the variable to `"0"` and recreate the container to use only the bundled
+version. The image and Deno are updated separately.
+
+### Playlist settings
+
+The web UI saves these settings to `/config/config.json`.
 
 | Setting | Default | Notes |
 |---|---|---|
