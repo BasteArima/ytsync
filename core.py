@@ -254,6 +254,9 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS file_links (
                 path TEXT PRIMARY KEY, vid TEXT
             );
+            CREATE TABLE IF NOT EXISTS embedded_ids (
+                path TEXT PRIMARY KEY, vid TEXT, size INTEGER, mtime INTEGER
+            );
             CREATE TABLE IF NOT EXISTS maintenance (
                 name TEXT PRIMARY KEY, value TEXT
             );

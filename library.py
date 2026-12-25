@@ -60,6 +60,8 @@ def cover(media):
 def files_index():
     with core._db_lock, core.db() as c:
         links = dict(c.execute("SELECT path,vid FROM file_links"))
+        tagged = {(r["path"],r["size"],r["mtime"]): r["vid"] for r in c.execute(
+            "SELECT * FROM embedded_ids WHERE vid IS NOT NULL")}
     folders = sorted({p["folder"] for p in core.load_config()["playlists"]} | {"Inbox"},
                      key=len, reverse=True)
     for path, (size, mtime) in overview.inventory().items():
@@ -67,7 +69,8 @@ def files_index():
         if not folder:
             continue
         m = core.ID_IN_NAME.search(path)
-        yield path, folder, m[1] if m else links.get(path), size, mtime
+        vid = m[1] if m else links.get(path) or tagged.get((path, size, mtime))
+        yield path, folder, vid, size, mtime
 
 
 def catalog():

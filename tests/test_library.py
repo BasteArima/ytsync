@@ -100,6 +100,21 @@ class LibraryTests(unittest.TestCase):
         core.invalidate_scan()
         self.assertEqual(maintenance.audit()["saving"], 0)
 
+    def test_embedded_id_is_explicit_and_tied_to_file_signature(self):
+        path = self.p.with_name("old title.mp4")
+        self.p.rename(path)
+        comment = "Video URL: https://youtu.be/123456789ab?list=PLdemo\nOther: https://youtu.be/abcdefghijk"
+        tags = json.dumps({"format":{"tags":{"comment":comment}}})
+        with patch("maintenance.subprocess.check_output", return_value=tags):
+            maintenance.inspect_tags(library.overview.inventory())
+        self.assertEqual(library.catalog()[0]["id"], "123456789ab")
+        path.write_bytes(b"another file")
+        core.invalidate_scan()
+        self.assertIsNone(library.catalog()[0]["id"])
+        tags = json.dumps({"format":{"tags":{"comment":comment+"\nVideo URL: https://youtu.be/abcdefghijk"}}})
+        with patch("maintenance.subprocess.check_output", return_value=tags):
+            self.assertIsNone(maintenance.embedded_id(path.relative_to(core.DOWNLOAD_ROOT)))
+
     def test_integrity_report_only(self):
         core.archive_path("Saved").write_text("youtube 11111111111\n")
         with patch("maintenance.subprocess.check_output", return_value=b'{"streams":[]}'):

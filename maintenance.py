@@ -52,8 +52,45 @@ def probe(path):
         return None, None, None, None, None, "unreadable"
 
 
+def embedded_id(path):
+    """Only trust an explicit source field. Descriptions can mention unrelated videos."""
+    raw = subprocess.check_output([
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+        "-show_entries", "format_tags=comment,purl,url", "-of", "json",
+        str(library.safe(path))], stderr=subprocess.DEVNULL, timeout=16)
+    tags = json.loads(raw).get("format", {}).get("tags", {})
+    ids = set()
+    for field, text in tags.items():
+        if field.lower() in ("url", "purl"):
+            ids.add(core.youtube_id(text))
+        elif field.lower() == "comment":
+            for line in text.splitlines():
+                if line.lower().startswith("video url:"):
+                    ids.add(core.youtube_id(line.partition(":")[2]))
+    ids.discard(None)
+    return ids.pop() if len(ids) == 1 else None
+
+
+def inspect_tags(files):
+    with core._db_lock, core.db() as c:
+        tagged = {r["path"]: (r["size"], r["mtime"]) for r in c.execute("SELECT * FROM embedded_ids")}
+        c.executemany("DELETE FROM embedded_ids WHERE path=?",
+                      ((path,) for path in tagged.keys() - files.keys()))
+    for path, (size, mtime) in files.items():
+        if core.ID_IN_NAME.search(path) or tagged.get(path) == (size, mtime):
+            continue
+        try:
+            vid = embedded_id(path)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        with core._db_lock, core.db() as c:
+            c.execute("INSERT OR REPLACE INTO embedded_ids VALUES (?,?,?,?)", (path, vid, size, mtime))
+        time.sleep(0.1)
+
+
 def inspect_files(force=False):
     inventory = {p: (size, mtime) for p, _, _, size, mtime in library.files_index()}
+    inspect_tags(inventory)
     with core._db_lock, core.db() as c:
         rows = {r["path"]: r for r in c.execute("SELECT * FROM media_probe")}
         c.executemany("DELETE FROM media_probe WHERE path=?", ((p,) for p in rows.keys()-inventory.keys()))
