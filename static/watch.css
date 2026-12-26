@@ -1,0 +1,73 @@
+.watch-nav,#watchViews,#watchOptions,#watchContext,#watchActions,.queue-order,.tile-tools{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap
+}
+.watch-nav{justify-content:space-between;margin:0 0 16px}
+#watchViews{gap:5px}
+#watchSettings{display:flex;align-items:center;gap:7px;min-height:36px;font-size:13.5px}
+#watchSettings[aria-expanded=true]{color:var(--run);border-color:var(--run)}
+#filterToggle{display:none}
+#watchViews button{background:var(--sunk);border-color:transparent;padding:6px 12px;font-weight:500}
+#watchViews button[aria-pressed=true]{color:var(--run);background:var(--runbg);border-color:var(--run)}
+#watchViews button span{font-size:12px;margin-left:4px;opacity:.82}
+#watchOptions{padding:14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;
+  margin-bottom:16px;gap:10px 22px;font-size:14px}
+#watchOptions label{display:flex;gap:7px;align-items:center;cursor:pointer}
+#watchOptions input{accent-color:var(--run);width:16px;height:16px;margin:0}
+#watchOptions .hint{flex-basis:100%}
+#watchContext{font-size:13px;color:var(--mut);margin:14px 0}
+#watchContext span{margin-left:4px}
+#watchContext .primary{background:var(--runbg);color:var(--run)}
+.watch-tile{min-width:0;position:relative}
+#libGrid .tile{width:100%}
+.watch-done,.watch-track{position:absolute;bottom:0;left:0}
+.watch-done{display:flex;align-items:center;gap:4px;bottom:7px;left:7px;font-size:12px;font-weight:500;
+  background:#060b14d6;color:white;border-radius:5px;padding:2px 6px}
+.watch-done svg{color:#69e7b5;width:15px}
+.watch-track{background:#ffffff50;width:100%;height:4px}
+.watch-track span{height:100%;display:block;background:#62a8ff}
+.tile small.watch-time{color:var(--run);font-variant-numeric:tabular-nums}
+.watch-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.watch-btn[aria-pressed=true]{color:var(--run);background:var(--runbg);border-color:var(--run)}
+.watch-btn[data-watch=favorites][aria-pressed=true] svg{fill:currentColor}
+.tile-tools{position:absolute;top:7px;right:7px;gap:5px;flex-wrap:nowrap}
+.tile-tools .watch-btn{background:#060b14d6;backdrop-filter:blur(4px);border:0;width:31px;height:31px;padding:0;color:white}
+.tile-tools .watch-btn[aria-pressed=true]{color:#87beff}
+.tile-tools .watch-btn[data-watch=favorites][aria-pressed=true]{color:#ff8293}
+@media (hover:hover) and (pointer:fine){
+  .watch-tile:not(:hover):not(:focus-within) .tile-tools .watch-btn[aria-pressed=false]{opacity:0}
+  .tile-tools .watch-btn:hover{background:#1b3c70}
+}
+.queue-order{margin-top:7px;gap:5px}
+.queue-order .mono{margin-right:4px;font-size:13px;color:var(--mut)}
+.watch-tile>.watch-btn{margin-top:5px;padding:4px 0;border:none;color:var(--mut);background:none}
+.watch-tile>.watch-btn:hover{color:var(--bad)}
+#watchActions{margin:0 0 12px}
+#watchActions button{min-height:34px}
+#watchActions [data-watch=done]{margin-left:auto}
+#watchNext button{background:var(--sunk);border-color:transparent;display:flex;align-items:center;
+  gap:8px;text-align:left;width:100%;padding:9px 12px;margin-bottom:12px}
+#watchNext button:hover{border-color:var(--run)}
+#watchNext svg,#watchNext span{color:var(--run);flex:none}
+#watchNext b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+@media(max-width:780px){
+  #watchSettings span,.lib-head #libFill:disabled{display:none}
+  #watchSettings{min-height:32px}
+  #filterToggle{display:block;margin:9px 0;color:var(--ink2)}
+  #filterToggle[aria-expanded=false]+#extraFilters{display:none}
+  #filterToggle[aria-expanded=false]~#libNotice.lib-tip{display:none}
+  #filterToggle:after{content:" ▾"}
+  #filterToggle[aria-expanded=true]:after{content:" ▴"}
+  #libGrid{margin-top:12px}
+  #watchActions [data-watch=restart]{order:-1}
+  #watchActions [data-watch=done]{padding:5px}
+  .watch-nav{margin-bottom:10px;gap:10px}
+  #watchViews button,#watchSettings{padding:5px 8px;font-size:12.5px}
+  .lib-tools:has(#libSort[hidden]) #libFolder{grid-column:1/-1}
+  .tile-tools{gap:3px;top:5px;right:5px}
+  .tile-tools .watch-btn{width:27px;height:27px}
+  .still .tag{font-size:10px;left:5px;top:5px;max-width:calc(100% - 70px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .watch-done{font-size:0;gap:0;left:5px;padding:1px 4px}
+  #watchActions{gap:6px}
+  #watchActions button{padding:5px 8px}
+  #watchNext button{font-size:12px;padding:8px}
+}

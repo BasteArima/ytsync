@@ -63,6 +63,7 @@ function choices(id, options) {
   if(options.some(([value])=>value===old)) box.value=old;
 }
 function libraryLanguage(){
+  $("#watchSettings").setAttribute("aria-label",t("watch_settings"));
   for(const [id,keys] of Object.entries(filterChoices)) choices(id,keys.map((k,i)=>[i?k:"",t(k)]));
   libraryFolders();
   reportSignature="";
@@ -78,6 +79,7 @@ function openLibraryTab(tab) {
   if(tab==="health") loadHealth();
 }
 async function loadLibrary(){
+  $("#libNotice").classList.remove("lib-tip");
   $("#libNotice").textContent=t("loading");
   try{
     videos=(await api("/api/library")).items;
@@ -100,7 +102,9 @@ function drawLibrary(){
   const res=$("#libQuality").value, order=$("#libSort").value;
   $("#libFill").disabled=!folder;
   for(const el of document.querySelectorAll(".lib-filters select")) el.classList.toggle("chosen",!!el.value);
-  const hits=videos.filter(v=>{
+  const count=document.querySelectorAll("#extraFilters .chosen").length;
+  $("#filterToggle").textContent=t("extra_filters")+(count?" · "+count:"");
+  let hits=videos.filter(v=>{
     if(folder && folder!==v.folder) return false;
     if(q && ![v.title,v.author,v.id].some(x=>x && x.toLowerCase().includes(q))) return false;
     if(status && !(status==="unlinked"?!v.id:status==="check_file"?v.issue:v.status===status)) return false;
@@ -117,25 +121,30 @@ function drawLibrary(){
     }
     return (a.added-b.added)*(order==="old_first"?1:-1);
   });
+  hits=watchFilter(hits);
   $("#libCount").textContent=hits.length+" / "+videos.length;
-  $("#libNotice").textContent=(!folder?t("fill_hint")+" ":"")+t("estimated");
+  $("#libNotice").textContent=watchView==="all"?(!folder?t("fill_hint")+" ":"")+t("estimated"):"";
+  $("#libNotice").classList.add("lib-tip");
   $("#libGrid").innerHTML=hits.slice(0,libraryLimit).map(v=>{
     const tag=v.issue?"check_file":v.status==="rescued"?"rescued":"";
-    return `<button type="button" class="tile" data-key="${v.key}">
+    return `<div class="watch-tile" data-key="${v.key}"><button type="button" class="tile" data-key="${v.key}">
       <span class="still"><img src="/api/library/${v.key}/preview" loading="lazy" decoding="async" alt="">
-      ${tag?`<i class="tag ${v.issue?"check":"saved"}">${t(tag)}</i>`:""}<i>${clockLabel(v.seconds)}</i></span>
+      ${tag?`<i class="tag ${v.issue?"check":"saved"}">${t(tag)}</i>`:""}<i>${clockLabel(v.seconds)}</i>${watchProgress(v)}</span>
       <b title="${esc(v.title)}">${esc(v.title)}</b>
       <small>${esc(v.author||v.folder)}${v.author?" · "+esc(v.folder):""}</small>
-      <small>${esc(v.width?Math.min(v.width,v.height)+"p":v.fmt)} · ${volume(v.size)}${v.published?" · "+esc(v.published):""}</small></button>`;
-  }).join("")||`<div class="empty">${t("no_results")}</div>`;
+      <small>${esc(v.width?Math.min(v.width,v.height)+"p":v.fmt)} · ${volume(v.size)}${v.published?" · "+esc(v.published):""}</small>
+      ${watchCaption(v)}</button>${watchTileActions(v)}</div>`;
+  }).join("")||($("#watchContext").dataset.empty==="true"?"":`<div class="empty">${t("no_results")}</div>`);
   $("#libMore").hidden=hits.length<=libraryLimit;
 }
-async function showMovie(v){
+async function showMovie(v,play=false){
+  if(activeMovie)closeWatch();
   const base="/api/library/"+v.key, movie=$("#movie");
   activeMovie=v;
   jellyLink(v);
   $("#movieTitle").textContent=v.title;
-  $("#player").showModal();
+  if(!$("#player").open)$("#player").showModal();
+  $("#player").scrollTop=0;
   $("#playbackError").hidden=true;
   $("#movieNotice").textContent="";
   $("#movieDescription").textContent="";
@@ -144,11 +153,13 @@ async function showMovie(v){
   $("#original").href=v.id?"https://youtu.be/"+encodeURIComponent(v.id):"";
   $("#localFile").href=base+"/video?download=1";
   $("#libOne").hidden=!v.id;
+  openWatch(v,movie);
   movie.poster=base+"/preview";
   movie.src=base+"/video";
+  if(play)movie.play().catch(()=>{});
   try{
     const detail=await api(base);
-    if(activeMovie!==v) return;
+    if(activeMovie!==v || !movie.isConnected) return;
     const channel=detail.channel && /^UC[\w-]{22}$/.test(detail.channel)
       ? `<a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/channel/${detail.channel}">${esc(v.author||detail.channel)} ↗</a>` : esc(v.author);
     $("#movieMeta").innerHTML=`<b>${channel}</b> ${esc(v.folder)} · ${t(v.status)} · ${v.fmt} · ${volume(v.size)}
@@ -161,12 +172,13 @@ async function showMovie(v){
       track.kind="subtitles"; track.srclang=lang; track.label=lang; track.src=base+"/sub/"+lang;
       movie.append(track);
     }
-  }catch(e){$("#movieNotice").textContent=e.message;}
+  }catch(e){if(movie.isConnected)$("#movieNotice").textContent=e.message;}
 }
 async function enrich(item){
   const name=item?item.title:$("#libFolder").value;
   if(!name||!confirm(t("ask_fill",{name})))return;
   const target=$(item?"#movieNotice":"#libNotice");
+  target.classList.remove("lib-tip");
   try{
     const r=await api("/api/library/metadata",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify(item?{key:item.key}:{folder:name})});
@@ -233,10 +245,15 @@ async function loadHealth(){
   if(!$('[data-p="health"]').hidden)healthTimer=setTimeout(loadHealth,5000);
 }
 function bindLibrary(){
+  bindWatch();
   libraryLanguage();
   $("#libSearch").oninput=()=>{libraryLimit=36;drawLibrary();};
   for(const name of ["libFolder",...Object.keys(filterChoices)]) $("#"+name).onchange=$("#libSearch").oninput;
   $("#libReload").onclick=loadLibrary;
+  $("#filterToggle").onclick=e=>{
+    const b=e.currentTarget;
+    b.setAttribute("aria-expanded",String(b.getAttribute("aria-expanded")!=="true"));
+  };
   $("#libReset").onclick=()=>{
     for(const name of ["libSearch","libFolder",...Object.keys(filterChoices)]) $("#"+name).value="";
     libraryLimit=36;drawLibrary();
@@ -244,13 +261,19 @@ function bindLibrary(){
   $("#libMore").onclick=()=>{libraryLimit+=36;drawLibrary();};
   $("#libGrid").onclick=e=>{
     const button=e.target.closest("[data-key]");
-    if(button)showMovie(videos.find(v=>v.key===button.dataset.key));
+    if(!button)return;
+    const item=videos.find(v=>v.key===button.dataset.key);
+    const action=e.target.closest("[data-watch]");
+    if(action)watchAction(action.dataset.watch,item);
+    else showMovie(item);
   };
   $("#movieClose").onclick=()=>$("#player").close();
-  $("#movie").onerror=()=>{if(activeMovie)$("#playbackError").hidden=false;};
   $("#player").onclose=()=>{
-    activeMovie=null;
-    const movie=$("#movie");movie.pause();movie.removeAttribute("src");movie.replaceChildren();movie.load();
+    if($("#player").open)return;
+    const key=activeMovie?.key;
+    closeWatch();
+    drawLibrary();
+    if(key)document.querySelector(`.tile[data-key="${key}"]`)?.focus({preventScroll:true});
   };
   $("#libFill").onclick=()=>enrich(null);
   $("#libOne").onclick=()=>enrich(activeMovie);

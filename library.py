@@ -106,6 +106,7 @@ def catalog():
             title = re.sub(r"\s*\[[\w-]{11}\]$", "", local.stem)
         added = job.get("added")
         out.append(dict(key=key(path), folder=folder, id=vid, title=title, status=status,
+                        position=idx["position"] if idx and idx["last_seen"] == latest[folder] else None,
                         author=meta.get("author"), published=meta.get("published"),
                         added=datetime.fromisoformat(added).timestamp() if added else changed,
                         estimated=not added, size=size, fmt=local.suffix[1:].upper(),

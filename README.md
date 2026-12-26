@@ -110,6 +110,12 @@ In Settings, check for new videos every 2, 3, 6 or 12 hours from local midnight.
 
 Search the local library by title, channel or ID, filter the results and play a video. Dates added are approximate for older files. The authenticated player supports byte ranges and serves the original streams. For unsupported codecs use Jellyfin or download the file.
 
+**Continue** lists unfinished videos. Open one to resume from its saved position or choose **Start over**. Finishing a video marks it as watched. You can also toggle the mark in the player. Remove individual entries under **History** or pause and clear history under **Playback settings**.
+
+Use the heart and plus buttons on a thumbnail or in the player to save favorites and build a playback queue. Reorder the queue with the arrows. The next video follows queue order for queued videos and playlist order otherwise. Automatic advance is off by default.
+
+History, positions, favorites and the playback queue live in this browser profile for this site address. They survive sign-out and are shared by people using the same profile. Clearing site data removes them. Files are identified by relative path, so moving a file resets its position. These controls do not modify the archive or sync history to Jellyfin or YouTube.
+
 New downloads automatically collect metadata. For older files, select a folder and choose **Enrich folder** or use **Fetch metadata** in the player. These jobs skip the video download and add missing Jellyfin NFO files, posters and available English and Russian publisher subtitles. They require write access and preserve existing files.
 
 **Health** shows enrichment progress, successful runs and stream checks. **Compare files** reads files of equal size and compares their SHA-256 hashes. This read-only audit can take several minutes.

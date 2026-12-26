@@ -58,6 +58,7 @@ class LibraryTests(unittest.TestCase):
         core.store_index("Saved", [dict(id="abcdefghijk", title="[Private video]", position=1)])
         core.set_problem("Saved", "abcdefghijk", "ghost", "Private video")
         item = self.client.get("/api/library").json["items"][0]
+        self.assertEqual(item["position"], 1)
         self.assertEqual((item["title"], item["author"], item["status"]), ("Before", "Channel", "rescued"))
         self.assertEqual(self.client.post("/api/library/metadata", json={"folder":"Saved"}).json["count"], 0)
 

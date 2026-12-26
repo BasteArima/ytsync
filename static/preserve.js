@@ -42,7 +42,8 @@ Object.assign(libraryText.en,{
 });
 
 function jellyServer(){
-  return localStorage.getItem("ytsync-jellyfin") ?? `http://${location.hostname}:8096`;
+  try{return localStorage.getItem("ytsync-jellyfin") ?? `http://${location.hostname}:8096`;}
+  catch(e){return "";}
 }
 function jellyBase(value){
   if(!value)return "";

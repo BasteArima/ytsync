@@ -3,8 +3,23 @@
     <h2 data-i18n="tab_library"></h2><span id="libCount" class="chip"></span>
     <div class="grow"></div>
     <button id="libReload" data-i18n="refresh"></button>
+    <button id="watchSettings" aria-controls="watchOptions" aria-expanded="false" class="sm" data-i18n-title="watch_settings">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+      </svg><span data-i18n="watch_settings"></span>
+    </button>
     <button id="libFill" data-i18n="fill_folder" disabled></button>
   </div>
+  <div class="watch-nav">
+    <div id="watchViews"></div>
+  </div>
+  <div id="watchOptions" hidden>
+    <label><input id="watchSave" type="checkbox"><span data-i18n="watch_save"></span></label>
+    <label><input id="watchAuto" type="checkbox"><span data-i18n="watch_auto"></span></label>
+    <button class="sm danger" id="watchClear" data-i18n="watch_clear"></button>
+    <div class="hint" data-i18n="watch_local"></div>
+  </div>
+  <div id="watchWarning" role="status" hidden class="banner" data-i18n="watch_warning"></div>
   <div class="lib-tools">
     <label class="linkbox"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
       stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15L21 21"/></svg>
@@ -13,7 +28,8 @@
     <select id="libFolder" data-i18n-title="all_folders"></select>
     <select id="libSort" data-i18n-title="sort"></select>
   </div>
-  <div class="lib-filters">
+  <button id="filterToggle" aria-controls="extraFilters" aria-expanded="false" class="sm"></button>
+  <div class="lib-filters" id="extraFilters">
     <select id="libStatus" data-i18n-title="availability"></select>
     <select id="libDuration" data-i18n-title="duration_filter"></select>
     <select id="libQuality" data-i18n-title="resolution"></select>
@@ -21,6 +37,7 @@
     <button id="libReset" class="sm" data-i18n="reset_filters"></button>
   </div>
   <div id="libNotice" role="status" class="hint"></div>
+  <div id="watchContext" hidden></div>
   <div id="libGrid"></div>
   <button id="libMore" data-i18n="load_more" hidden></button>
 </section>
@@ -28,6 +45,9 @@
   <div class="playerTop"><b id="movieTitle"></b><button id="movieClose" data-i18n-title="close_player">✕</button></div>
   <video id="movie" controls playsinline preload="metadata"></video>
   <div class="playerBody">
+    <div id="watchActions"></div>
+    <div id="watchNext"></div>
+    <div id="watchPlayerWarning" role="status" hidden class="banner" data-i18n="watch_warning"></div>
     <div id="movieMeta"></div>
     <div id="playbackError" class="banner" hidden data-i18n="play_error"></div>
     <div class="movieActions">
