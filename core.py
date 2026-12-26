@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from updater import Updater
+import rate_limit
 
 CONFIG_PATH = Path(os.environ.get("YTSYNC_CONFIG", "/config/config.json"))
 DB_PATH = Path(os.environ.get("YTSYNC_DB", "/config/ytsync.db"))
@@ -503,8 +504,16 @@ def _pretty(cmd: list[str]) -> str:
     return " ".join(shlex.quote(a) for a in cmd)
 
 
+def cooldown():
+    return rate_limit.until(CONFIG_PATH.parent / "retry-after")
+
+
+def yt_command():
+    return rate_limit.command(downloader.command(), CONFIG_PATH.parent / "retry-after")
+
+
 def _ytdlp_json(args: list[str], folder: str, timeout: int = 600) -> tuple[int, str]:
-    cmd = [*downloader.command(), *args]
+    cmd = [*yt_command(), *args]
     log(folder, "$ " + _pretty(cmd), "cmd")
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -535,7 +544,7 @@ def _ytdlp_stream(args: list[str], folder: str, on_status=None,
     Возвращает код и причину остановки или технической ошибки.
     """
     global _proc
-    cmd = [*downloader.command(), *args]
+    cmd = [*yt_command(), *args]
     log(folder, "$ " + _pretty(cmd), "cmd")
     # Своя группа процессов, чтобы гасить yt-dlp вместе с ffmpeg и deno
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -666,7 +675,7 @@ def index_playlist(pl: dict) -> tuple[bool, list[dict]]:
         args += ["--cookies", cfg["cookies_file"]]
     args.append(pl["url"])
     rc, out = _ytdlp_json(args, pl["folder"])
-    if not out.strip():
+    if cooldown() or not out.strip():
         return False, []
     try:
         data = json.loads(out)

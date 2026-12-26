@@ -133,6 +133,7 @@ function drawLibrary(){
 async function showMovie(v){
   const base="/api/library/"+v.key, movie=$("#movie");
   activeMovie=v;
+  jellyLink(v);
   $("#movieTitle").textContent=v.title;
   $("#player").showModal();
   $("#playbackError").hidden=true;
@@ -174,6 +175,7 @@ async function enrich(item){
 }
 function showAlerts(s){
   const messages=(s.alerts||[]).map(a=>`${a.folder} · ${t("attempts")} — ${a.attempts}. ${t("action_"+a.action)}`);
+  if(s.cooldown)messages.unshift(t("msg_limited")+". "+t("cooldown_until")+" "+dt(s.cooldown*1000));
   const reserve=s.config.min_free_gb;
   if(s.space_ok && reserve>0 && s.disk.free_gb<reserve*1.25) messages.push(t("low_disk",{n:reserve}));
   if(messages.length) $("#warn").innerHTML+=messages.map(m=>`<div class="banner">${esc(m)}</div>`).join("");
@@ -183,7 +185,8 @@ async function loadHealth(){
   try{
     const h=await api("/api/maintenance"), a=h.audit, j=h.jobs;
     $("#healthError").textContent="";
-    const sig=JSON.stringify([h,lang]);
+    const preservation=await api("/api/preserve");
+    const sig=JSON.stringify([h,preservation,lang]);
     if(sig!==reportSignature){
       reportSignature=sig;
       const opened=[...document.querySelectorAll("#healthReport details[open]")].map(x=>x.dataset.id);
@@ -196,7 +199,7 @@ async function loadHealth(){
          <div class="health-head"><h3>${t("archive_check")}</h3><strong>${h.checked} / ${h.total}</strong></div>
          <div class="prog"><i style="width:${Math.min(100,h.checked*100/Math.max(1,h.total))}%"></i></div>
          <p class="hint">${t("verify_hint")} ${h.last?dt(h.last*1000):""}</p>
-         ${group("issues",h.issues.map(([p,e])=>esc(p)+" · "+t(e)))}
+         ${preserveReport(preservation,h.total)}
          ${group("unmatched",missing)}
          ${missing.length?`<p class="hint">${t("unchecked_hint")}</p>`:""}
        </div>
@@ -206,13 +209,15 @@ async function loadHealth(){
          <p class="hint">${t("audit_intro")}</p>
          ${a?`<strong>${t("audit_saving")} · ${volume(a.saving)}</strong>
          <span class="hint"> · ${dt(a.at)} · ${t("audit_same")} — ${a.groups.length}</span>
-         ${group("audit_same",a.groups.map(g=>`<b>${volume(g.size)} × ${g.paths.length} · ${t("audit_saving")} ${volume(g.saving)}</b><br>${g.paths.map(esc).join("<br>")}`))}
+         ${group("audit_same",a.groups.map((g,i)=>duplicateRow(g,i,h.running)))}
          ${group("repeat_ids",Object.entries(a.repeated).map(([id,paths])=>`<b>${esc(id)}</b><br>${paths.map(esc).join("<br>")}`))}
          ${group("skipped_files",a.skipped.map(esc))}
          <p class="hint">${t("hardlinks")}</p>`:""}
+         ${preservation.links?`<p class="hint">${t(preservation.links)}</p>`:""}
        </div>
        <div class="card">
          <div class="health-head"><h3>${t("metadata_jobs")}</h3>
+         <button id="jellySettings" class="sm" data-preserve="server">${t("jelly_url")}</button>
          ${j.queued?`<button id="cancelFill">${t("cancel_fill")}</button>`:""}</div>
          <p class="hint">${t("metadata_hint")}</p>
          <span class="chip">${t("queued")} · ${(j.new||0)+(j.queued||0)}</span>
@@ -221,6 +226,7 @@ async function loadHealth(){
        </div>
        <div class="scroll"><table><thead><tr><th>${t("folder_label")}</th><th>${t("last_check")}</th><th>${t("last_download")}</th></tr></thead>
        <tbody>${h.runs.map(x=>`<tr><td>${esc(x.folder)}</td><td>${dt(x.checked)}</td><td>${dt(x.download)}</td></tr>`).join("")}</tbody></table></div>`;
+      bindPreserve(preservation,a);
     }
   }catch(e){ $("#healthError").textContent=e.message; }
   clearTimeout(healthTimer);

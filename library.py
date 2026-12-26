@@ -235,7 +235,7 @@ def write_sidecars(media, meta, temp):
 def fetch(path, vid):
     media = safe(path)
     cfg = core.load_config()
-    args = [*core.downloader.command(), "--no-playlist", "--skip-download", "--no-simulate",
+    args = [*core.yt_command(), "--no-playlist", "--skip-download", "--no-simulate",
             "--write-subs", "--sub-langs", "ru.*,en.*", "--sub-format", "vtt",
             "--print", "%(.{" + core.DETAIL_FIELDS + "})j",
             "--retries", "1", "--extractor-retries", "1"]
@@ -248,7 +248,7 @@ def fetch(path, vid):
         args += ["-o", str(temp / "media.%(ext)s"), "https://www.youtube.com/watch?v=" + vid]
         result = subprocess.run(args, capture_output=True, timeout=100, text=True, errors="replace")
         if result.returncode:
-            return "limited" if "429" in result.stderr else "failed"
+            return "limited" if core.cooldown() else "failed"
         raw = json.loads(result.stdout)
         if raw.get("id") != vid or not raw.get("title"):
             raise ValueError("unmatched video metadata")
@@ -308,7 +308,10 @@ def work():
             state = fetch(path, vid)
     except Exception as e:
         logging.warning("Metadata %s: %s", vid, type(e).__name__)
-    next_job = time.monotonic() + (3600 if state == "limited" else 10)
+    if state == "limited":
+        core.log("", "HTTP 429: metadata paused", "warn")
+        return
+    next_job = time.monotonic() + 10
     with core._db_lock, core.db() as c:
         c.execute("UPDATE media_jobs SET state=?,updated=? WHERE path=?",
                   ("failed" if state == "limited" else state, core.now(), path))

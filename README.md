@@ -114,6 +114,14 @@ New downloads automatically collect metadata. For older files, select a folder a
 
 **Health** shows enrichment progress, successful runs and stream checks. **Compare files** reads files of equal size and compares their SHA-256 hashes. This read-only audit can take several minutes.
 
+### Archive integrity and recovery
+
+- **Check file** in the player or **Scan all files** in Health decodes video and audio at low priority. A scan can take hours. Stop it in Health, or let it resume after a restart. Automatic monthly checks only read stream headers.
+- **Prepare copy** fetches a damaged video by ID and verifies the replacement separately. Review the size, codecs, resolution and duration before approving a replacement. The original remains in `/media/.ytsync-repair/<token>.bak`. Replacement requires hard link support on the same filesystem. To restore, keep the replacement separately and copy the matching backup to the original path.
+- After a duplicate audit you can confirm a pair of identical files on one filesystem. Both hashes are checked again before linking. Both names then share content and permissions. Keep independent backups on another device.
+- **Find in Jellyfin** searches by title. Set the server URL under Health in each browser, or clear it to hide the link. The default uses the same host on HTTP port 8096.
+- HTTP 429 pauses yt-dlp jobs across restarts. A valid Retry-After sets the delay between one minute and 30 days. The fallback is one hour. Old previews for missing library files are pruned daily after 30 days.
+
 ## Configuration
 
 ### Weekly yt-dlp updates

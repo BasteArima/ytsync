@@ -36,6 +36,9 @@
 #movieMeta b{color:var(--ink)}
 #healthReport h3{margin:0;font-size:16px}
 .health-head{justify-content:space-between;margin-bottom:10px}
+.deep-check{border-top:1px solid var(--line);margin-top:16px;padding-top:16px;overflow-wrap:anywhere}
+.deep-check .chip{margin:0 6px 6px 0}
+.deep-check .health-files{margin:10px 0}
 .health-head strong{font-variant-numeric:tabular-nums;font-weight:600}
 #healthReport .hint{margin:6px 0}
 #healthReport .card{padding:16px 18px;margin-bottom:14px}

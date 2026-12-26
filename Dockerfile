@@ -11,7 +11,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
     && yt-dlp --version && deno --version && python -c "import yt_dlp_ejs"
-COPY app.py core.py extras.py updater.py overview.py library.py maintenance.py ./
+COPY app.py core.py extras.py updater.py overview.py library.py maintenance.py preserve.py rate_limit.py ./
 COPY templates ./templates
 # Шрифты лежат внутри образа: домашнему сервису незачем ходить за ними
 # в интернет при каждом открытии страницы, да и без сети всё должно работать

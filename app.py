@@ -16,10 +16,12 @@ import extras
 import overview
 import library
 import maintenance
+import preserve
 
 app = Flask(__name__)
 app.register_blueprint(library.bp)
 app.register_blueprint(maintenance.bp)
+app.register_blueprint(preserve.bp)
 
 # Очередь — список под Condition, а не queue.Queue: её надо показывать,
 # чистить и защищать от повторного добавления того же плейлиста.
@@ -237,7 +239,7 @@ def _run_job(job: dict, pl: dict) -> None:
                     status({"stage": "download", "expected": expected})
                     core.logk(folder, "log_pending", n=expected)
                     ok, added, reason = core.download_playlist(pl, on_status=status)
-                    if reason == "download_failed":
+                    if reason == "download_failed" and not core.cooldown():
                         retried = maintenance.recover(pl, started, status)
                         if retried:
                             retry_ok, count, retry_reason = retried
@@ -256,7 +258,7 @@ def _run_job(job: dict, pl: dict) -> None:
                    "download_failed": "msg_download_failed"}.get(reason, reason)
         # После явной остановки не пересчитываем: «стоп» должен останавливать.
         recount = kind in ("sync", "retry") or (kind == "check" and cur["stage"] == "download")
-        if recount and reason != "stop" and (ok or reason == "download_failed"):
+        if recount and not core.cooldown() and reason != "stop" and (ok or reason == "download_failed"):
             status({"stage": "recount", "item": None, "percent": 0.0})
             ok2, entries = core.index_playlist(pl)
             if ok2:
@@ -266,7 +268,11 @@ def _run_job(job: dict, pl: dict) -> None:
         core.log(folder, msg, "error")
         ok = False
     finally:
-        if kind == "direct":
+        if core.cooldown() and reason != "stop" and not ok:
+            msg = "msg_limited"
+            with _qlock:
+                _q.append(job)
+        elif kind == "direct":
             result = "cancelled" if reason == "stop" else ("done" if ok else "failed")
             core.direct_status(folder, job["video_id"], result)
         with core._db_lock, core.db() as c:
@@ -290,14 +296,14 @@ def _worker() -> None:
         # Обновляем только между заданиями, без блокировки API и планировщика.
         try:
             core.downloader.check(core.log)
-            if not _snapshot()["queue"]:
+            if not core.cooldown() and not _snapshot()["queue"] and not preserve.work():
                 library.work()
         except Exception:
             # Даже сбой записи в журнал не должен остановить очередь.
             app.logger.exception("Background maintenance failed")
         job = None
         with _qlock:
-            if not _q:
+            if not _q or core.cooldown():
                 _qlock.wait(timeout=10)
                 continue
             if core.in_quiet_hours():
@@ -375,6 +381,7 @@ def api_state():
         "playlists": out,
         "direct": core.direct_list(),
         "alerts": maintenance.diagnostics(),
+        "cooldown": core.cooldown(),
         "config": {k: cfg[k] for k in
                    ("schedule_hours", "check_interval", "output_template", "write_thumbnail", "format",
                     "cookies_file", "min_free_gb", "limit_rate", "quiet_hours")},
@@ -603,6 +610,7 @@ def healthz():
 
 
 core.init_db()
+threading.Thread(target=preserve.scanner, daemon=True).start()
 threading.Thread(target=maintenance.worker, daemon=True).start()
 threading.Thread(target=overview.worker, daemon=True).start()
 threading.Thread(target=_worker, daemon=True).start()

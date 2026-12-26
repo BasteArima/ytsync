@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import os
+import re
 import subprocess
 import threading
 import time
@@ -106,12 +107,33 @@ def inspect_files(force=False):
         time.sleep(0.10)
 
 
+def prune_previews():
+    folder = core.CONFIG_PATH.parent / "previews"
+    if not folder.is_dir() or folder.is_symlink():
+        return
+    active = {library.key(p) for p, *_ in library.files_index()}
+    if not active:
+        return
+    removed = 0
+    with library.preview_lock:
+        for file in folder.iterdir():
+            if (not re.fullmatch(r"[a-f0-9]{32}\.jpg", file.name) or file.stem in active
+                    or file.is_symlink() or not file.is_file()):
+                continue
+            if file.stat().st_mtime < time.time() - MONTH:
+                file.unlink()
+                removed += 1
+    save("previews", dict(at=time.time(), removed=removed))
+
+
 def worker():
     while True:
         force = rescan.is_set()
         rescan.clear()
         try:
             inspect_files(force)
+            if load("previews", {}).get("at", 0) < time.time() - 86400:
+                prune_previews()
         except Exception:
             logging.exception("Archive inspection failed")
         rescan.wait(120)
@@ -161,7 +183,14 @@ def audit():
             by_disk[device][inode] = links
         count = sum(min(len(nodes)-1, sum(n == 1 for n in nodes.values()))
                     for nodes in by_disk.values())
-        groups.append(dict(paths=[x[0] for x in copies], size=size, sha256=sha, saving=count*size))
+        keep = {}
+        pairs = []
+        for path, dev, ino, links in sorted(copies, key=lambda x: -x[3]):
+            source, src_ino = keep.setdefault(dev, (path, ino))
+            if links == 1 and ino != src_ino:
+                pairs.append([source, path])
+        groups.append(dict(paths=[x[0] for x in copies], size=size, sha256=sha,
+                           saving=count*size, pairs=pairs))
     return dict(at=core.now(), groups=sorted(groups, key=lambda x: -x["saving"]),
                 saving=sum(g["saving"] for g in groups), skipped=skipped,
                 repeated={vid: paths for vid, paths in ids.items() if len(paths) > 1})
